@@ -1,0 +1,110 @@
+import { WaitingOnStrip } from '@/components/connect/WaitingOn';
+import { usePersona } from '@/components/connect/PersonaContext';
+import { canAct } from '@/lib/personas';
+import { useState } from 'react';
+import { Link } from '@tanstack/react-router';
+import { ArrowLeft, ArrowRight, Check, Download, FilePenLine, Plus, Save, ShieldCheck, Trash2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { Checkbox } from '@/components/ui/checkbox';
+import { SearchSelect } from '@/components/connect/SearchSelect';
+import { DataTable } from '@/components/connect/DataTable';
+import { PageHeader, Pill, SummaryStrip } from '@/components/connect/primitives';
+import { useRequests } from '@/components/connect/RequestContext';
+import { Stepper, useConfirm } from './ExecutionKit';
+import { contractRecords } from '@/lib/contract-records';
+import { changeErrors, changesState, newContractChange, saveContractChange, transitionContractChange, type ContractChange, type ChangeTerms } from '@/lib/contract-changes';
+import { DEMO_AS_OF, fmtMoney, newObligation, type ObligationRecord } from '@/data/contracts';
+
+const labels: Record<keyof ChangeTerms, string> = { title:'Contract title', value:'Committed value', start:'Start date', end:'End date', paymentTerms:'Payment terms · days', law:'Governing law', liabilityCap:'Liability cap', autoRenew:'Automatic renewal', noticeDays:'Renewal notice · days', renewalTermMonths:'Renewal term · months', terminationNoticeDays:'Termination notice · days' };
+const control = 'w-full rounded-md border bg-background px-3 py-2 text-sm';
+const display = (value: string | number | boolean) => typeof value === 'boolean' ? value ? 'Yes' : 'No' : String(value);
+function Field({label, children}: {label:string; children:React.ReactNode}) { return <label className="block space-y-1.5 text-xs font-medium text-muted-foreground"><span>{label}</span>{children}</label>; }
+
+export function ContractChangesWorkspace({ initialContractId }: { initialContractId?: string }) {
+  const context = useRequests();
+  const { persona } = usePersona();
+  const contracts = contractRecords(context).contracts;
+  const allChanges = context.repositoryRecords.flatMap(s => s.changes ?? []);
+  const [contractId,setContractId] = useState(initialContractId ?? contracts.find(r=>['Active','Renewal'].includes(r.stage))?.id ?? '');
+  const [working,setWorking] = useState<ContractChange|null>(null);
+  const [step,setStep] = useState(0);
+  const [errors,setErrors] = useState<string[]>([]);
+  const [query,setQuery] = useState('');
+  const [filter,setFilter] = useState('All');
+  const [confirm,ask] = useConfirm();
+  const row = contracts.find(r=>r.id===(working?.contractId??contractId));
+  const state = row ? changesState(row,context.repositoryRecords) : null;
+  const changes = allChanges.filter(c=>(filter==='All'||c.status===filter)&&`${c.title} ${c.contractId} ${c.reason}`.toLowerCase().includes(query.toLowerCase()));
+  const locked = working?.status !== 'Draft';
+  function start(kind:ContractChange['kind']) {
+    if(!row || !['Active','Renewal'].includes(row.stage) || state?.archived) return;
+    setWorking(newContractChange(row,context.obligations,`${row.id}-CHG-${allChanges.length+1}`,kind));setStep(0);setErrors([]);
+  }
+  function persist(change:ContractChange) {
+    if(!state) return;
+    context.saveRepositoryRecord(saveContractChange(state,change));setWorking(change);setErrors([]);
+  }
+  function transition(action:Parameters<typeof transitionContractChange>[2]) {
+    if(!working||!row) return;
+    const issues = ['cancel','revise'].includes(action)?[]:changeErrors(working,row);
+    if(issues.length){setErrors(issues);return;}
+    persist(transitionContractChange(working,row,action));
+  }
+  function patch(values:Partial<ContractChange>) {if(working && !locked){setWorking({...working,...values});setErrors([]);}}
+  function obligationPatch(id:string, values:Partial<ObligationRecord>) {
+    if(!working||locked)return;
+    patch({obligations:working.obligations.map(o=>o.id===id?{...o,...values,events:[{sequence:o.events.length+1,at:DEMO_AS_OF,actor:'Contract manager · simulated',action:'Amendment proposal',note:working.id},...o.events.filter(e=>e.action!=='Amendment proposal')]}:o)});
+  }
+  function activate() {
+    if(!working)return;
+    if(!context.activateContractChange(working)){setErrors(['Activation blocked. Check the effective date, approvals, signatures and any obligations changed since review.']);return;}
+    setWorking({...working,status:'Applied'});setErrors([]);
+  }
+  function exportChange() {
+    if(!working)return;
+    const text = `${working.title}\nSESSION-ONLY DEMO · NOT A LEGAL DOCUMENT\n${working.status} · ${working.kind}\n${working.reason}\nEffective: ${working.effectiveDate}\n\n${Object.entries(labels).map(([key,label])=>`${label}: ${display(working.before[key as keyof ChangeTerms])} → ${display(working.terms[key as keyof ChangeTerms])}`).join('\n')}\n\nOBLIGATIONS\n${working.obligations.map(o=>`${o.id} · ${o.detail} · ${o.owner} · ${o.due} · ${o.completed?'Completed':'Open'}`).join('\n')}\n\n${working.events.map(e=>`${e.at} · ${e.action} · ${e.note}`).join('\n')}`;
+    const url=URL.createObjectURL(new Blob([text],{type:'text/plain'}));const a=document.createElement('a');a.href=url;a.download=`${working.id}.txt`;a.click();URL.revokeObjectURL(url);
+  }
+  const reviewAction = (title:string,description:string,action:Parameters<typeof transitionContractChange>[2],destructive=false) => ask({title,description,confirm:title,run:()=>transition(action),destructive});
+  return <>
+    {working&&<WaitingOnStrip waiting={working.status==='Draft'?{party:'Buyer',reason:`${working.kind} draft`,next:'Complete and submit'}:working.status==='In review'?{party:'Approvers',reason:`${working.kind} in Legal/Procurement review`,next:'Decide'}:working.status==='Approved'?{party:'Buyer',reason:working.kind==='Amendment'&&!working.signed?'Approved, awaiting signatures':'Approved, ready to activate',next:'Activate'}:{party:'Nobody',reason:'',next:''}}/>}
+    <PageHeader className="mb-4" back={<Link to="/my-contracts" aria-label="Back to contracts"><ArrowLeft className="size-3.5"/></Link>} eyebrow="Contracts" title="Amendments & termination" right={<span className="text-xs text-muted-foreground">Session-only demo · no notices sent or legal documents executed</span>}/>
+    <SummaryStrip label="Contract change summary" items={[{label:'Drafts',value:allChanges.filter(c=>c.status==='Draft').length,tone:'primary'},{label:'In review',value:allChanges.filter(c=>c.status==='In review').length,tone:'primary'},{label:'Ready to activate',value:allChanges.filter(c=>c.status==='Approved').length,tone:'primary'},{label:'Applied',value:allChanges.filter(c=>c.status==='Applied').length,tone:'favorable'}]}/>
+    {!working ? <>
+      <div className="mb-5 flex flex-wrap items-end gap-3"><div className="min-w-60 flex-1"><Field label="Agreement"><SearchSelect ariaLabel="Agreement" value={contractId} onChange={setContractId} className={control} options={contracts.filter(r=>['Active','Renewal'].includes(r.stage)&&!changesState(r,context.repositoryRecords).archived).map(r=>({value:r.id,label:`${r.id} · ${r.title} · ${r.supplier}`}))}/></Field></div><Button disabled={!row||!['Active','Renewal'].includes(row.stage)||state?.archived} onClick={()=>start('Amendment')}><FilePenLine className="size-4"/>New amendment</Button><Button variant="outline" disabled={!row||!['Active','Renewal'].includes(row.stage)||state?.archived} onClick={()=>start('Termination')}>Request termination</Button></div>
+      <div className="mb-3 flex flex-wrap gap-3"><Input aria-label="Search changes" placeholder="Search changes or contract" value={query} onChange={e=>setQuery(e.target.value)} className="min-w-48 flex-1"/><SearchSelect ariaLabel="Change status" value={filter} onChange={setFilter} options={['All','Draft','In review','Approved','Applied','Cancelled']} className={`${control} max-w-48`}/></div>
+      <DataTable tableId="contract-changes" rows={changes} rowKey={c=>c.id} empty="No changes recorded." columns={[
+        {id:'title',header:'Change',locked:true,sort:c=>c.title,cell:c=><Button variant="link" className="h-auto whitespace-normal p-0 text-left" onClick={()=>{setWorking(structuredClone(c));setStep(c.status==='Draft'?0:2);setErrors([]);}}>{c.title}</Button>},
+        {id:'contract',header:'Contract',sort:c=>c.contractId,cell:c=><Link to="/repository/$id" params={{id:c.contractId}}>{c.contractId}</Link>},
+        {id:'kind',header:'Type',sort:c=>c.kind,cell:c=>c.kind},
+        {id:'status',header:'Status',sort:c=>c.status,cell:c=><Pill tone={c.status==='Applied'?'favorable':c.status==='Cancelled'?'neutral':'primary'}>{c.status}</Pill>},
+        {id:'effective',header:'Effective date',sort:c=>c.effectiveDate,cell:c=>c.effectiveDate},
+        {id:'version',header:'Base version',sort:c=>c.baseVersion,cell:c=>`v${c.baseVersion}`},
+      ]}/>
+    </> : row && state ? <>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><Button variant="ghost" size="sm" onClick={()=>ask({title:'Return to change register?',description:'Unsaved draft edits will be discarded. Save the draft first to keep them.',confirm:'Return to register',run:()=>{setWorking(null);setErrors([]);}})}><ArrowLeft className="size-4"/>Change register</Button><div className="flex gap-2"><Pill>{working.kind}</Pill><Pill tone={working.status==='Applied'?'favorable':'primary'}>{working.status}</Pill><Button variant="ghost" size="icon" aria-label="Download change copy" onClick={exportChange}><Download className="size-4"/></Button></div></div>
+      <div className="grid min-w-0 gap-6 xl:grid-cols-2">
+        <section className="min-w-0">
+          <Stepper label="Change workflow" steps={['Change details',working.kind==='Amendment'?'Terms & obligations':'Notice & impact','Review & activate'].map((label,i)=>({label,state:working.status==='Applied'||i<step?'done':i===step?'current':'todo',onClick:()=>setStep(i),active:i===step}))}/>
+          {errors.length>0&&<div role="alert" className="mb-4 rounded-md border border-unfavorable bg-unfavorable-soft p-3 text-sm text-unfavorable">{errors.map(e=><p key={e}>{e}</p>)}</div>}
+          {step===0&&<div className="space-y-4"><div className="border-b pb-3"><p className="text-xs text-muted-foreground">{row.id} · {row.supplier} · v{working.baseVersion}</p><h2 className="mt-1 font-semibold">{row.title}</h2></div><Field label="Change title"><Input disabled={locked} value={working.title} onChange={e=>patch({title:e.target.value})}/></Field><Field label="Reason & business impact"><Textarea disabled={locked} value={working.reason} onChange={e=>patch({reason:e.target.value})} placeholder="Describe the agreed change and why it is needed"/></Field><Field label="Effective date"><Input type="date" disabled={locked} value={working.effectiveDate} onChange={e=>patch({effectiveDate:e.target.value})}/></Field></div>}
+          {step===1&&working.kind==='Amendment'&&<div className="space-y-6"><section><h2 className="mb-3 font-semibold">Contract terms</h2><div className="grid gap-3 sm:grid-cols-2">{(Object.keys(labels) as (keyof ChangeTerms)[]).filter(k=>k!=='autoRenew').map(key=><Field key={key} label={labels[key]}><Input disabled={locked} type={['start','end'].includes(key)?'date':typeof working.terms[key]==='number'?'number':'text'} min={typeof working.terms[key]==='number'?0:undefined} value={String(working.terms[key])} onChange={e=>patch({terms:{...working.terms,[key]:typeof working.terms[key]==='number'?Number(e.target.value):e.target.value}})}/></Field>)}</div><label className="mt-4 flex items-center gap-2 text-sm"><Checkbox disabled={locked} checked={working.terms.autoRenew} onCheckedChange={v=>patch({terms:{...working.terms,autoRenew:v===true}})}/>Automatic renewal</label></section>
+          <section><div className="mb-3 flex items-center justify-between"><h2 className="font-semibold">Obligations <span className="text-xs text-muted-foreground">{working.obligations.length}</span></h2><Button size="sm" variant="outline" disabled={locked} onClick={()=>{const o=newObligation(`${working.id}-O-${working.obligations.length+1}`,row);patch({obligations:[...working.obligations,{...o,events:[{sequence:1,at:DEMO_AS_OF,actor:'Contract manager · simulated',action:'Amendment proposal',note:working.id}]}]});}}><Plus className="size-4"/>Add obligation</Button></div>{working.obligations.map(o=><div key={o.id} className="space-y-3 border-t py-4"><div className="flex justify-between gap-2"><span className="text-xs text-muted-foreground">{o.id} · {o.completed?'Completed · retained':'Open'}</span>{!context.obligations.some(p=>p.id===o.id)&&<Button size="icon" variant="ghost" disabled={locked} aria-label={`Remove ${o.id}`} onClick={()=>patch({obligations:working.obligations.filter(p=>p.id!==o.id)})}><Trash2 className="size-4"/></Button>}</div><Field label="Commitment"><Input disabled={locked||!!o.completed} value={o.detail} onChange={e=>obligationPatch(o.id,{detail:e.target.value})}/></Field><div className="grid gap-3 sm:grid-cols-2"><Field label="Owner"><Input disabled={locked||!!o.completed} value={o.owner} onChange={e=>obligationPatch(o.id,{owner:e.target.value})}/></Field><Field label="Evidence reviewer"><Input disabled={locked||!!o.completed} value={o.reviewer} onChange={e=>obligationPatch(o.id,{reviewer:e.target.value})}/></Field><Field label="Due date"><Input type="date" disabled={locked||!!o.completed} value={o.due} onChange={e=>obligationPatch(o.id,{due:e.target.value})}/></Field><Field label="Source clause"><Input disabled={locked||!!o.completed} value={o.clauseRef} onChange={e=>obligationPatch(o.id,{clauseRef:e.target.value})}/></Field></div></div>)}</section></div>}
+          {step===1&&working.kind==='Termination'&&<div className="space-y-4"><h2 className="font-semibold">Notice & exit impact</h2><Field label="Notice recorded on"><Input type="date" disabled={locked} value={working.noticeDate} onChange={e=>patch({noticeDate:e.target.value})}/></Field><Field label="Delivery reference"><Input disabled={locked} value={working.noticeReference} onChange={e=>patch({noticeReference:e.target.value})} placeholder="Recorded notice or agreed termination reference"/></Field><p className="text-sm text-muted-foreground">Contractual notice: {row.contract?.terminationNoticeDays??90} days. No notice will be sent.</p><label className="flex items-center gap-2 text-sm"><Checkbox disabled={locked} checked={working.noticeWaiver} onCheckedChange={v=>patch({noticeWaiver:v===true})}/>Request Legal approval of a shorter notice period</label><div className="border-t pt-4"><h3 className="text-sm font-semibold">Surviving commitments</h3><p className="mt-2 text-sm text-muted-foreground">{context.obligations.filter(o=>o.contract.id===row.id&&!o.completed).length} open obligations remain tracked. Termination does not complete obligations, remove evidence or erase historical committed value.</p></div></div>}
+          {step===2&&<div className="space-y-4"><h2 className="font-semibold">Review & activate</h2><div className="space-y-3 border-y py-4">{[{label:'Legal validation',done:working.legalApproved,action:'legal' as const},{label:'Procurement approval',done:working.procurementApproved,action:'procurement' as const},...(working.kind==='Amendment'?[{label:'Both-party signature',done:working.signed,action:'sign' as const}]:[])].map(g=><div key={g.label} className="flex items-center justify-between gap-2"><span className="flex items-center gap-2 text-sm">{g.done?<ShieldCheck className="size-4 text-favorable"/>:<span className="size-4 rounded-full border"/>}{g.label}</span><Button size="sm" variant="outline" disabled={!(g.action==='legal'?canAct(persona,'amendment.approve'):canAct(persona,'amendment.activate'))||g.done||g.action==='sign'&&working.status!=='Approved'||g.action!=='sign'&&working.status!=='In review'} onClick={()=>reviewAction(g.action==='sign'?'Simulate both signatures':`Simulate ${g.label}`,`Record this decision for the locked change copy. This is a session-only simulation.`,g.action)}>{g.done?'Complete':'Simulate'}</Button></div>)}</div>
+            {working.status==='Draft'&&<Button onClick={()=>reviewAction('Submit for review','Lock this copy for Legal and procurement review. Existing contract terms and obligations remain unchanged.','submit')}><ArrowRight className="size-4"/>Submit for review</Button>}
+            {canAct(persona,'amendment.activate')&&['In review','Approved'].includes(working.status)&&<Button variant="outline" onClick={()=>reviewAction('Revise proposal','Return to editing and reset all approvals and signatures.','revise')}>Revise proposal</Button>}
+            {working.status==='Approved'&&<div className="space-y-3"><p className="text-xs text-muted-foreground">{working.effectiveDate>DEMO_AS_OF?`Approved for ${working.effectiveDate}. Activation is unavailable before that date in the demo clock (${DEMO_AS_OF}).`:`Effective ${working.effectiveDate} · next contract version v${row.version+1}`}</p><Button disabled={!canAct(persona,'amendment.activate')||working.effectiveDate>DEMO_AS_OF||working.kind==='Amendment'&&!working.signed} variant={working.kind==='Termination'?'destructive':'default'} onClick={()=>ask({title:working.kind==='Termination'?'Confirm simulated termination':'Activate amendment',description:working.kind==='Termination'?'Mark this contract Terminated and update its end date. Open obligations and evidence remain tracked. No real termination notice is sent.':'Apply the signed, approved terms and obligation changes to the session contract. The old version remains in history.',confirm:working.kind==='Termination'?'Terminate in demo':'Activate in demo',destructive:working.kind==='Termination',run:activate})}><Check className="size-4"/>{working.kind==='Termination'?'Terminate contract · simulated':'Activate amendment · simulated'}</Button></div>}
+            {working.status==='Applied'&&<div className="space-y-3"><Pill tone="favorable">{row.stage} · v{row.version}</Pill><Button asChild><Link to="/repository/$id" params={{id:row.id}}>Open updated contract<ArrowRight className="size-4"/></Link></Button></div>}
+            <section className="border-t pt-4"><h3 className="mb-2 text-sm font-semibold">Activity</h3>{working.events.length?working.events.map((e,i)=><div key={i} className="border-b py-2 text-xs"><p>{e.action}</p><p className="mt-1 text-muted-foreground">{e.at} · {e.note||working.reason}</p></div>):<p className="text-xs text-muted-foreground">No review activity yet.</p>}</section>
+          </div>}
+          <footer className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t pt-4"><div className="flex gap-2">{!locked&&<Button variant="outline" onClick={()=>persist(working)}><Save className="size-4"/>Save draft</Button>}{!['Applied','Cancelled'].includes(working.status)&&<Button variant="ghost" onClick={()=>reviewAction('Cancel proposal','Cancel this change without altering the contract.','cancel',true)}>Cancel proposal</Button>}</div>{step<2?<Button onClick={()=>setStep(step+1)}>Continue<ArrowRight className="size-4"/></Button>:null}</footer>
+        </section>
+        <aside className="min-w-0 xl:sticky xl:top-24 xl:max-h-[calc(100vh-120px)] xl:overflow-y-auto"><div className="mb-3 flex items-center justify-between border-b pb-3"><div><span className="text-xs text-muted-foreground">CONTRACT CHANGE COPY</span><h2 className="font-semibold">{working.title}</h2></div><Pill>{locked?'Locked copy':'Live preview'}</Pill></div><p className="mb-4 text-sm text-muted-foreground">{row.supplier} · {row.currency} · base v{working.baseVersion}</p><div className="mb-4 border-l-2 border-primary pl-3"><p className="text-sm font-medium">{working.kind} effective {working.effectiveDate}</p><p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">{working.reason||'Reason not yet recorded'}</p></div>{working.kind==='Amendment'?<><div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] gap-2 border-b pb-2 text-xs font-semibold"><span>Term</span><span>Current</span><span>Proposed</span></div>{(Object.keys(labels) as (keyof ChangeTerms)[]).map(key=><div key={key} className={`grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] gap-2 border-b py-3 text-xs ${working.before[key]!==working.terms[key]?'bg-primary-soft/40':''}`}><span className="break-words text-muted-foreground">{labels[key]}</span><span className={`break-words ${working.before[key]!==working.terms[key]?'line-through text-muted-foreground':''}`}>{key==='value'?fmtMoney(Number(working.before[key])):display(working.before[key])}</span><span className="break-words font-medium">{key==='value'?fmtMoney(Number(working.terms[key])):display(working.terms[key])}</span></div>)}<h3 className="mt-5 text-sm font-semibold">Proposed obligations</h3>{working.obligations.map(o=><div key={o.id} className="border-b py-3 text-xs"><p className="font-medium">{o.detail||'New commitment'}</p><p className="mt-1 text-muted-foreground">{o.owner||'Owner unassigned'} · due {o.due} · {o.clauseRef||'Clause required'}</p></div>)}</>:<div className="space-y-4 text-sm"><div className="flex justify-between border-b pb-3"><span>Status</span><span>{locked&&row.stage==='Terminated'?'Active':row.stage} → Terminated</span></div><div className="flex justify-between border-b pb-3"><span>Term end</span><span>{working.before.end} → {working.effectiveDate}</span></div><div className="border-b pb-3"><p className="text-xs text-muted-foreground">Notice reference</p><p>{working.noticeReference||'Not recorded'}</p></div><p className="text-xs text-muted-foreground">Price sheets, contract documents, accepted evidence and historical values remain available. Future supply must be managed separately.</p></div>}</aside>
+      </div>
+    </> : <p className="py-8 text-sm text-muted-foreground">Contract unavailable.</p>}
+    {confirm}
+  </>;
+}

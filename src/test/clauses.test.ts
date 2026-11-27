@@ -1,0 +1,13 @@
+import { describe,it,expect } from 'vitest';
+import { LIBRARY_CLAUSES, applyLibraryClause, clauseContent, clauseErrors, draftTemplateClauses, newAuthoringDraft, newLibraryClause, saveLibraryClause, transitionClause } from '../data/contracts';
+describe('clause demo governance',()=>{
+ const seed=LIBRARY_CLAUSES[0];if(!seed)throw new Error('Clause seed missing');
+ const working=saveLibraryClause(seed,{...clauseContent(seed),standard:'Updated limitation wording'},'Amend liability');
+ it('edits do not mutate approved snapshots',()=>{expect(working.status).toBe('Draft');expect(working.versions[0]?.content.standard).toBe(seed.standard);expect(working.standard).toBe('Updated limitation wording');});
+ it('only complete working copies can enter review',()=>{const empty=newLibraryClause('CL-NEW');expect(clauseErrors(empty).length).toBeGreaterThan(0);expect(transitionClause(empty,'submit','')).toBe(empty);expect(transitionClause(working,'submit','Review').status).toBe('In review');});
+ it('approval requires review state and a reason',()=>{expect(transitionClause(working,'approve','Legal approved')).toBe(working);const review=transitionClause(working,'submit','Review');expect(transitionClause(review,'approve','')).toBe(review);const approved=transitionClause(review,'approve','Legal approved');expect(approved.status).toBe('Approved');expect(approved.versions).toHaveLength(2);expect(approved.versions[1]?.content.standard).toBe('Updated limitation wording');});
+ it('allows review return and retirement with reasons',()=>{const review=transitionClause(working,'submit','Review');expect(transitionClause(review,'return','Revise carve-outs').status).toBe('Draft');expect(transitionClause(seed,'retire','Replaced').status).toBe('Retired');});
+ it('blocks unapproved and incompatible clause application',()=>{const draft=newAuthoringDraft('D-TEST');expect(applyLibraryClause(draft,working)).toBe(draft);expect(applyLibraryClause(draft,{...seed,contractTypes:['NDA']})).toBe(draft);expect(applyLibraryClause({...draft,status:'Negotiation'},seed).clauses).toEqual(draft.clauses);});
+ it('applies approved fallbacks without duplicate clauses or snapshot edits',()=>{const draft=newAuthoringDraft('D-TEST');const updated=applyLibraryClause(draft,seed,0);expect(updated.clauses.find(c=>c.id===seed.id)?.text).toBe(seed.fallbacks[0]);expect(updated.clauses.filter(c=>c.id===seed.id)).toHaveLength(1);expect(draft.clauses.find(c=>c.id===seed.id)?.text).toBe(seed.standard);});
+ it('templates consume the supplied approved library wording',()=>{const approved={...seed,standard:'New approved wording'};expect(draftTemplateClauses('MSA',[approved])[0]?.text).toBe('New approved wording');});
+});

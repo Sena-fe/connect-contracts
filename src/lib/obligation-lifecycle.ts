@@ -1,0 +1,20 @@
+import type { ObligationRecord, RepositoryRow, RepositoryState } from '@/data/contracts';
+
+const ENDED = ['Closed', 'Terminated', 'Expired'];
+const OPEN_CHANGE = ['In review', 'Approved'];
+
+/** Projects each obligation through its contract's current status: ended stops, open amendment pauses, renewal extends the term, dates past term are flagged. Completed history is untouched. */
+export function projectObligations(obligations: ObligationRecord[], rows: RepositoryRow[], records: RepositoryState[]): ObligationRecord[] {
+  const byId = new Map(rows.map(r => [r.id, r]));
+  return obligations.map(o => {
+    const row = byId.get(o.contract.id);
+    if (!row) return o;
+    const contract = { ...o.contract, stage: row.stage, start: row.start, end: row.end };
+    if (o.completed) return { ...o, contract };
+    let status = o.status;
+    if (ENDED.includes(row.stage)) status = 'Not required';
+    else if (records.find(s => s.id === row.id)?.changes?.some(c => c.kind === 'Amendment' && OPEN_CHANGE.includes(c.status))) status = 'Paused';
+    else if (o.due > row.end) status = 'Outside term';
+    return { ...o, contract, status };
+  });
+}

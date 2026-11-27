@@ -1,0 +1,396 @@
+import { DEFAULT_SLA, slaItems, type SlaStep } from '@/lib/contract-extras';
+import { NOTIFICATION_NOW } from '@/lib/notifications';
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { clausesQuery, persistClause } from "@/lib/clauses-db";
+import { applyContractChange, type ContractChange } from '@/lib/contract-changes';
+import { activateRenewal as applyRenewal, renewalState } from '@/lib/renewal-workspace';
+import { repositoryRows, CONTRACTS, DEMO_AS_OF } from '@/data/contracts';
+import type { PriceAdjustment } from '@/lib/lifecycle-gaps';
+import { closeContractRecord, closeOutState, isClosedContract } from '@/lib/close-out';
+import { obligationsFromExecution } from '@/lib/execution-obligations';
+import { projectObligations } from '@/lib/obligation-lifecycle';
+import { initialSpendTasks, spendTasksForSession, requestForSpendTask, spendNotification, type SpendTask } from '@/lib/spend-risk';
+import { type IntelligenceAction, type IntelligenceSnapshot, type SupplierRelationship } from "@/data/contracts";
+import { DEMO_PRICE_SHEETS, decideEdition, type PriceSheetRecord, type PriceSheetEdition } from '@/lib/price-sheets';
+import { DEMO_OUTLINE_AGREEMENTS, oaNotifications, type OutlineAgreement } from '@/lib/outline-agreements';
+import {
+  DEMO_NOTIFICATIONS,
+  NOTIFICATION_KINDS,
+  markAllNotificationsRead as markEveryRead,
+  type NotificationKind,
+  type NotificationRecord,
+} from "@/lib/notifications";
+import {
+  DEMO_RENEWALS,
+  type RenewalRecord,
+  DEMO_OBLIGATIONS,
+  type ObligationRecord,
+} from "@/data/contracts";
+import {
+  DEMO_REQUESTS,
+  MATERIAL_PRICES,
+  LIBRARY_CLAUSES,
+  DEMO_NEGOTIATIONS,
+  DEMO_APPROVAL_RECORDS,
+  DEMO_SIGNATURE_PACKETS,
+  newSignaturePacket,
+  newApprovalRecord,
+  negotiationSnapshot,
+  handoffNegotiation,
+  type RepositoryState,
+  type SignaturePacket,
+  type ApprovalRecord,
+  type NegotiationSession,
+  type LibraryClause,
+  type MaterialPrice,
+  type DemoRequest,
+  type AuthoringDraft,
+} from "@/data/contracts";
+
+const RequestContext = createContext<{
+  priceSheets: PriceSheetRecord[];
+  outlineAgreements: OutlineAgreement[];
+  saveOutlineAgreement: (oa: OutlineAgreement) => void;
+  savePriceSheet: (sheet: PriceSheetRecord) => void;
+  supplierRelationships: SupplierRelationship[];
+  saveSupplierRelationship: (record: SupplierRelationship) => void;
+  intelligenceActions: IntelligenceAction[];
+  saveIntelligenceAction: (action: IntelligenceAction) => void;
+  intelligenceSnapshots: IntelligenceSnapshot[];
+  saveIntelligenceSnapshot: (snapshot: IntelligenceSnapshot) => void;
+  renewals: RenewalRecord[];
+  saveRenewal: (record: RenewalRecord) => void;
+  activateRenewal: (record: RenewalRecord) => boolean;
+  requests: DemoRequest[];
+  spendTasks: SpendTask[];
+  startSpendRequest: (taskId: string) => string | undefined;
+  saveRequest: (request: DemoRequest) => void;
+  drafts: AuthoringDraft[];
+  saveDraft: (draft: AuthoringDraft) => void;
+  prices: MaterialPrice[];
+  editions: PriceSheetEdition[];
+  saveEdition: (e: PriceSheetEdition) => void;
+  decidePriceEdition: (id: string, decision: 'approve' | 'reject', note: string, reviewer: string) => boolean;
+  savePrice: (price: MaterialPrice) => void;
+  removePrice: (id: string) => void;
+  slaTargets: Record<SlaStep, number>;
+  setSlaTargets: (t: Record<SlaStep, number>) => void;
+  library: LibraryClause[];
+  saveClause: (clause: LibraryClause) => void;
+  negotiations: NegotiationSession[];
+  saveNegotiation: (session: NegotiationSession) => void;
+  submitNegotiation: (id: string) => boolean;
+  approvals: ApprovalRecord[];
+  saveApproval: (record: ApprovalRecord) => void;
+  signaturePackets: SignaturePacket[];
+  saveSignaturePacket: (packet: SignaturePacket) => void;
+  priceAdjustments: PriceAdjustment[];
+  savePriceAdjustment: (a: PriceAdjustment) => void;
+  importContract: (draft: AuthoringDraft, packet: SignaturePacket) => void;
+  repositoryRecords: RepositoryState[];
+  saveRepositoryRecord: (record: RepositoryState) => void;
+  closeContract: (id: string, actor: string) => boolean;
+  activateContractChange: (change: ContractChange) => boolean;
+  obligations: ObligationRecord[];
+  saveTrackedObligation: (record: ObligationRecord) => void;
+  notifications: NotificationRecord[];
+  saveNotification: (record: NotificationRecord) => void;
+  markAllNotificationsRead: () => void;
+  notificationPrefs: NotificationKind[];
+  saveNotificationPref: (kind: NotificationKind, enabled: boolean) => void;
+  processLog: import("@/lib/process-center").ProcessLog;
+  recordProcess: (id: string, label: string) => void;
+} | null>(null);
+
+export function RequestProvider({ children }: { children: ReactNode }) {
+  const [priceSheets, setPriceSheets] = useState(DEMO_PRICE_SHEETS);
+  const [outlineAgreements, setOutlineAgreements] = useState<OutlineAgreement[]>(DEMO_OUTLINE_AGREEMENTS);
+  const saveOutlineAgreement = (oa: OutlineAgreement) => setOutlineAgreements(cur => cur.some(a => a.id === oa.id) ? cur.map(a => a.id === oa.id ? oa : a) : [oa, ...cur]);
+  const savePriceSheet = (sheet: PriceSheetRecord) => setPriceSheets(current => [sheet, ...current.filter(s => s.id !== sheet.id)]);
+  const [supplierRelationships, setSupplierRelationships] = useState<SupplierRelationship[]>([]);
+  const saveSupplierRelationship = (record: SupplierRelationship) => setSupplierRelationships(current => [record,...current.filter(s=>s.id!==record.id)]);
+  const [intelligenceActions, setIntelligenceActions] = useState<IntelligenceAction[]>([]);
+  const saveIntelligenceAction = (action: IntelligenceAction) =>
+    setIntelligenceActions((current) => [
+      action,
+      ...current.filter((a) => a.findingId !== action.findingId),
+    ]);
+  const [intelligenceSnapshots, setIntelligenceSnapshots] = useState<IntelligenceSnapshot[]>([]);
+  const saveIntelligenceSnapshot = (snapshot: IntelligenceSnapshot) =>
+    setIntelligenceSnapshots((current) => [snapshot, ...current]);
+  const [renewals, setRenewals] = useState(DEMO_RENEWALS);
+  const saveRenewal = (record: RenewalRecord) =>
+    setRenewals((current) => [
+      record,
+      ...current.filter((r) => r.contractId !== record.contractId),
+    ]);
+  const [obligations, setObligations] = useState(DEMO_OBLIGATIONS);
+  const saveTrackedObligation = (record: ObligationRecord) =>
+    setObligations((current) => [record, ...current.filter((o) => o.id !== record.id)]);
+  const [notificationRecords, setNotifications] = useState(DEMO_NOTIFICATIONS);
+  const [spendSeeds] = useState(() => initialSpendTasks(repositoryRows([], DEMO_APPROVAL_RECORDS, DEMO_SIGNATURE_PACKETS, DEMO_NEGOTIATIONS)));
+  const saveNotification = (record: NotificationRecord) =>
+    setNotifications((current) => [record, ...current.filter(n => n.id !== record.id)]);
+  const markAllNotificationsRead = () => setNotifications(markEveryRead(notifications));
+  const [notificationPrefs, setNotificationPrefs] = useState<NotificationKind[]>([...NOTIFICATION_KINDS]);
+  const saveNotificationPref = (kind: NotificationKind, enabled: boolean) =>
+    setNotificationPrefs((current) =>
+      enabled ? [...new Set<NotificationKind>([...current, kind])] : current.filter((k) => k !== kind),
+    );
+  const [processLog, setProcessLog] = useState<import("@/lib/process-center").ProcessLog>({});
+  const recordProcess = (id: string, label: string) => setProcessLog((cur) => ({ ...cur, [id]: { label, at: new Date().toISOString() } }));
+  const [requests, setRequests] = useState(DEMO_REQUESTS);
+  const [repositoryRecords, setRepositoryRecords] = useState<RepositoryState[]>([]);
+  const saveRepositoryRecord = (record: RepositoryState) =>
+    setRepositoryRecords((current) => [record, ...current.filter((r) => r.id !== record.id)]);
+  const [negotiations, setNegotiations] = useState(DEMO_NEGOTIATIONS);
+  const saveNegotiation = (session: NegotiationSession) =>
+    setNegotiations((current) =>
+      current.some((s) => s.id === session.id)
+        ? current.map((s) => (s.id === session.id ? session : s))
+        : [session, ...current],
+    );
+  const [library, setLibrary] = useState(LIBRARY_CLAUSES);
+  const savedClauses = useQuery(clausesQuery);
+  useEffect(() => { if (savedClauses.data?.length) setLibrary(savedClauses.data); }, [savedClauses.data]);
+  const saveClause = (clause: LibraryClause) => {
+    setLibrary((current) =>
+      current.some((c) => c.id === clause.id)
+        ? current.map((c) => (c.id === clause.id ? clause : c))
+        : [clause, ...current],
+    );
+    persistClause(clause).catch(() => toast.error("Clause change could not be saved. It is kept for this session only."));
+  };
+  const [prices, setPrices] = useState(MATERIAL_PRICES);
+  const savePrice = (price: MaterialPrice) =>
+    setPrices((current) => (current.some((p) => p.id === price.id) ? current.map((p) => (p.id === price.id ? price : p)) : [...current, price]));
+  const [editions, setEditions] = useState<PriceSheetEdition[]>([]);
+  const saveEdition = (e: PriceSheetEdition) => setEditions(c => [e, ...c.filter(x => x.id !== e.id)]);
+  const decidePriceEdition = (id: string, decision: 'approve' | 'reject', note: string, reviewer: string) => {
+    const e = editions.find(x => x.id === id); if (!e) return false;
+    const result = decideEdition(e, decision, note, reviewer, prices);
+    if (result.edition === e) return false;
+    if (result.prices) setPrices(result.prices);
+    saveEdition(result.edition); return true;
+  };
+  const removePrice = (id: string) => setPrices((current) => current.filter((p) => p.id !== id));
+  const [slaTargets, setSlaTargets] = useState<Record<SlaStep, number>>(DEFAULT_SLA);
+  const [drafts, setDrafts] = useState<AuthoringDraft[]>([]);
+  const [approvalOverrides, setApprovalOverrides] = useState<ApprovalRecord[]>([]);
+  const submitNegotiation = (id: string) => {
+    const session = negotiations.find(s => s.id === id);
+    if (!session || editions.some(e => e.contractId === id && ['Draft', 'Submitted'].includes(e.status))) return false;
+    const next = handoffNegotiation(session);
+    if (next === session) return false;
+    const draft = drafts.find(d => d.id === id);
+    const approval = newApprovalRecord(next, draft, prices);
+    saveNegotiation(next);
+    setApprovalOverrides(current => [approval, ...current.filter(a => a.id !== id)]);
+    return true;
+  };
+  const derivedApprovals = [
+    ...DEMO_APPROVAL_RECORDS,
+    ...negotiations
+      .filter((s) => ["In approval", "Approved"].includes(s.status))
+      .map((s) =>
+        newApprovalRecord(
+          s,
+          drafts.find((d) => d.id === s.id),
+          prices,
+        ),
+      ),
+  ];
+  const approvals = [
+    ...approvalOverrides,
+    ...derivedApprovals.filter((r) => !approvalOverrides.some((a) => a.id === r.id)),
+  ];
+  const [signatureOverrides, setSignatureOverrides] = useState<SignaturePacket[]>([]);
+  const preparedPackets = approvals
+    .filter((r) => r.status === "Ready for signature")
+    .flatMap((r) => {
+      const packet = newSignaturePacket(r);
+      return packet ? [packet] : [];
+    });
+  const signaturePackets = [
+    ...signatureOverrides,
+    ...[...preparedPackets, ...DEMO_SIGNATURE_PACKETS].filter(
+      (p) => !signatureOverrides.some((s) => s.id === p.id),
+    ),
+  ];
+  const [priceAdjustments, setPriceAdjustments] = useState<PriceAdjustment[]>([]);
+  const savePriceAdjustment = (a: PriceAdjustment) => setPriceAdjustments(c => [a, ...c.filter(x => x.id !== a.id)]);
+  const importContract = (draft: AuthoringDraft, packet: SignaturePacket) => { saveDraft(draft); saveSignaturePacket(packet, draft.end, draft.start); };
+  const saveSignaturePacket = (packet: SignaturePacket, knownEnd?: string, knownStart?: string) => {
+    setSignatureOverrides((current) => [packet, ...current.filter((s) => s.id !== packet.id)]);
+    if (packet.status === "Executed") {
+      const source = drafts.find((d) => d.id === packet.contractId) ?? CONTRACTS.find((c) => c.id === packet.contractId);
+      const end = knownEnd || source?.end || "";
+      const start = knownStart || source?.start || "";
+      setObligations((current) => [...obligationsFromExecution(packet, current, end, start), ...current]);
+    }
+  };
+  const saveApproval = (record: ApprovalRecord) => {
+    setApprovalOverrides((current) => [record, ...current.filter((a) => a.id !== record.id)]);
+    if (record.source === "Negotiation")
+      setNegotiations((current) =>
+        current.map((s) => {
+          if (s.id !== record.id) return s;
+          const revised = s.clauses.some(
+            (c) => record.document.find((d) => d.id === c.id)?.text !== c.resolved,
+          );
+          const next: NegotiationSession = {
+            ...s,
+            status:
+              record.status === "Approved" || record.status === "Ready for signature"
+                ? "Approved"
+                : "In approval",
+            reviews: record.reviewers.map((r) => ({
+              role: r.role,
+              approved: r.status === "Approved",
+            })),
+            clauses: s.clauses.map((c) => ({
+              ...c,
+              resolved: record.document.find((d) => d.id === c.id)?.text ?? c.resolved,
+            })),
+            activity: [record.events[0]?.action ?? "Approval updated", ...s.activity],
+          };
+          return revised
+            ? {
+                ...next,
+                snapshots: [
+                  ...s.snapshots,
+                  negotiationSnapshot(
+                    next,
+                    "Buyer",
+                    `Approval revision v${record.version} · ${record.events[0]?.note ?? ""}`,
+                  ),
+                ],
+              }
+            : next;
+        }),
+      );
+  };
+  const saveDraft = (draft: AuthoringDraft) => {
+    setDrafts(current => [draft, ...current.filter(d => d.id !== draft.id)]);
+    setPriceSheets(current => current.some(s => s.contractId === draft.id) ? current : [...current, {
+      id: `PS-${draft.id}`, contractId: draft.id, title: `${draft.title} · Price sheet`,
+      applicability: `Materials and services under ${draft.id}`, dueDate: draft.end,
+    }]);
+  };
+  const saveRequest = (request: DemoRequest) =>
+    setRequests((current) =>
+      current.some((r) => r.id === request.id)
+        ? current.map((r) => (r.id === request.id ? request : r))
+        : [request, ...current],
+    );
+  const activateContractChange = (change: ContractChange) => {
+    const row = repositoryRows(drafts, approvals, signaturePackets, negotiations, repositoryRecords).find(r => r.id === change.contractId);
+    const state = repositoryRecords.find(s => s.id === change.contractId);
+    const stored = state?.changes?.find(c => c.id === change.id);
+    if (!row || !state || !stored || JSON.stringify(stored) !== JSON.stringify(change)) return false;
+    const result = applyContractChange(stored, row, state, obligations);
+    if (!result) return false;
+    saveRepositoryRecord(result.state);
+    setObligations(result.obligations);
+    return true;
+  };
+  const closeContract = (id: string, actor: string) => {
+    const rows = repositoryRows(drafts, approvals, signaturePackets, negotiations, repositoryRecords);
+    const row = rows.find(r => r.id === id);
+    if (!row || isClosedContract(id, repositoryRecords)) return false;
+    const result = closeContractRecord(row, closeOutState(row, repositoryRecords), projectObligations(obligations, rows, repositoryRecords), actor);
+    if (!result) return false;
+    saveRepositoryRecord(result);
+    return true;
+  };
+  const activateRenewal = (record:RenewalRecord) => {
+    const stored=renewals.find(r=>r.contractId===record.contractId);
+    const row=repositoryRows(drafts,approvals,signaturePackets,negotiations,repositoryRecords).find(r=>r.id===record.contractId);
+    if(!row||!stored||JSON.stringify(stored)!==JSON.stringify(record))return false;
+    const result=applyRenewal(stored,row,renewalState(row,repositoryRecords),obligations);
+    if(!result)return false;
+    saveRepositoryRecord(result.state);setObligations(result.obligations);saveRenewal(result.renewal);return true;
+  };
+  const spendTasks = spendTasksForSession(spendSeeds, repositoryRows(drafts, approvals, signaturePackets, negotiations, repositoryRecords), requests);
+  const spendNotices = spendTasks.filter(t => t.status !== 'Covered').map(t => ({ ...spendNotification(t), read: notificationRecords.find(n => n.id === `NTF-${t.id}`)?.read ?? false }));
+  const slaNotices = slaItems(requests, signaturePackets, slaTargets, DEMO_AS_OF).filter(i => i.state === 'Breached').map(i => ({ id: `NTF-SLA-${i.id}`, kind: (i.step === 'request' ? 'Request' : 'Signature') as NotificationRecord['kind'], title: `${i.label} SLA breached · ${i.id}`, body: `${i.title} · ${i.days} days open, target ${i.target} days`, at: new Date(NOTIFICATION_NOW).toISOString(), read: notificationRecords.find(n => n.id === `NTF-SLA-${i.id}`)?.read ?? false, target: (i.step === 'request' ? 'requests' : 'execution') as NotificationRecord['target'], tone: 'unfavorable' as const, ...(i.contractId ? { contractId: i.contractId } : { requestId: i.id }) }));
+  const clauseNotices = library.filter(c => /^(Approved for everyone|Rejected) by/.test(c.activity[0] ?? '')).map(c => ({ id: `NTF-SLA-CL-${c.id}`, kind: 'System' as NotificationRecord['kind'], title: `Clause ${c.status === 'Approved' ? 'approved for the library' : 'rejected'} · ${c.name}`, body: c.activity[0] ?? '', at: new Date(NOTIFICATION_NOW).toISOString(), read: notificationRecords.find(n => n.id === `NTF-SLA-CL-${c.id}`)?.read ?? false, target: 'clauses' as NotificationRecord['target'], contractId: c.id, tone: (c.status === 'Approved' ? 'favorable' : 'unfavorable') as NotificationRecord['tone'] }));
+  const editionNotices = editions.filter(e => e.status !== 'Draft').map(e => ({ id: `NTF-SLA-ED-${e.id}-${e.status}`, kind: 'Price sheet' as NotificationRecord['kind'], title: e.status === 'Submitted' ? `Price sheet to approve · ${e.contractId} v${e.version}` : `Price sheet ${e.status === 'Approved' ? 'approved and applied' : 'rejected'} · ${e.contractId} v${e.version}`, body: e.history[0] ?? '', at: new Date(NOTIFICATION_NOW).toISOString(), read: notificationRecords.find(n => n.id === `NTF-SLA-ED-${e.id}-${e.status}`)?.read ?? false, target: 'prices' as NotificationRecord['target'], contractId: e.contractId, tone: (e.status === 'Rejected' ? 'unfavorable' : e.status === 'Approved' ? 'favorable' : 'neutral') as NotificationRecord['tone'] }));
+  const oaNotices = oaNotifications(outlineAgreements).map(({ oaId, ...n }) => ({ ...n, contractId: oaId, target: 'outline' as NotificationRecord['target'], at: new Date(NOTIFICATION_NOW).toISOString(), read: notificationRecords.find(r => r.id === n.id)?.read ?? false }));
+  const notifications = [...oaNotices, ...spendNotices, ...slaNotices, ...clauseNotices, ...editionNotices, ...notificationRecords.filter(n => !n.taskId && !n.id.startsWith('NTF-SLA-'))].filter(n => !('contractId' in n) || !n.contractId || !isClosedContract(n.contractId, repositoryRecords));
+  const startSpendRequest = (taskId: string) => {
+    const task = spendTasks.find(t => t.id === taskId && t.status !== 'Covered');
+    if (!task) return undefined;
+    const request = requestForSpendTask(task, requests);
+    saveRequest(request);
+    return request.id;
+  };
+  return (
+    <RequestContext.Provider
+      value={{
+        priceSheets,
+        outlineAgreements,
+        saveOutlineAgreement,
+        savePriceSheet,
+        priceAdjustments,
+        savePriceAdjustment,
+        importContract,
+        supplierRelationships,
+        saveSupplierRelationship,
+        intelligenceActions,
+        saveIntelligenceAction,
+        intelligenceSnapshots,
+        saveIntelligenceSnapshot,
+        renewals,
+        saveRenewal,
+        activateRenewal,
+        requests,
+        spendTasks,
+        startSpendRequest,
+        saveRequest,
+        drafts,
+        saveDraft,
+        prices,
+        editions,
+        saveEdition,
+        decidePriceEdition,
+        savePrice,
+        removePrice,
+        slaTargets,
+        setSlaTargets,
+        library,
+        saveClause,
+        negotiations,
+        saveNegotiation,
+        submitNegotiation,
+        approvals,
+        saveApproval,
+        signaturePackets,
+        saveSignaturePacket,
+        repositoryRecords,
+        saveRepositoryRecord,
+        closeContract,
+        activateContractChange,
+        obligations: projectObligations(obligations, repositoryRows(drafts, approvals, signaturePackets, negotiations, repositoryRecords), repositoryRecords),
+        saveTrackedObligation,
+        notifications,
+        saveNotification,
+        markAllNotificationsRead,
+        notificationPrefs,
+        saveNotificationPref,
+        processLog,
+        recordProcess,
+      }}
+    >
+      {children}
+    </RequestContext.Provider>
+  );
+}
+
+export function useRequests() {
+  const context = useContext(RequestContext);
+  if (!context) throw new Error("Requests must be rendered within RequestProvider");
+  return context;
+}
