@@ -87,9 +87,9 @@ function ColumnMenu<T>({ column, rows, active, onFilter, onSort }: { column: Col
   </Popover>;
 }
 
-export function DataTable<T>({ tableId, rows, columns, rowKey, empty = 'No records match your filters.', pageSize, rowClassName, toolbar, hideTableMeta = false, enableHeaderFilters = false, onRowClick, onRowOpen, sortResetKey, viewModes, activeViewMode, onViewModeChange, viewSettings, customBody }: {
-  tableId: string; rows: T[]; columns: Column<T>[]; rowKey: (row: T) => string; empty?: string; pageSize?: number; rowClassName?: (row: T) => string; toolbar?: ReactNode | ((columnCustomizer: ReactNode) => ReactNode); hideTableMeta?: boolean;
-  enableHeaderFilters?: boolean; onRowClick?: (row: T) => void; onRowOpen?: (row: T) => void; sortResetKey?: string;
+export function DataTable<T>({ tableId, rows, columns, rowKey, empty = 'No records match your filters.', pageSize, rowClassName, toolbar, hideTableMeta = false, enableHeaderFilters = false, onRowClick, onRowOpen, sortResetKey, filterResetKey, viewModes, activeViewMode, onViewModeChange, viewSettings, customBody }: {
+  tableId: string; rows: T[]; columns: Column<T>[]; rowKey: (row: T) => string; empty?: ReactNode; pageSize?: number; rowClassName?: (row: T) => string; toolbar?: ReactNode | ((columnCustomizer: ReactNode) => ReactNode); hideTableMeta?: boolean;
+  enableHeaderFilters?: boolean; onRowClick?: (row: T) => void; onRowOpen?: (row: T) => void; sortResetKey?: string; filterResetKey?: number;
   viewModes?: TableViewMode[]; activeViewMode?: string; onViewModeChange?: (mode: string) => void; viewSettings?: ReactNode; customBody?: ReactNode;
 }) {
   const columnKey = columns.map(c => c.id).join('|');
@@ -121,6 +121,7 @@ export function DataTable<T>({ tableId, rows, columns, rowKey, empty = 'No recor
   const [page, setPage] = useState(1);
   const [viewSettingsOpen, setViewSettingsOpen] = useState(false);
   useEffect(() => { if (layout.sort) setLayout({ ...layout, sort: undefined }); }, [sortResetKey]);
+  useEffect(() => { setFilters({}); setPage(1); }, [filterResetKey]);
   const valuesMatchCell = (actual: string | number | null | undefined, f: ColumnFilter, column: Column<T>) => {
     if (!f.op) return true;
     const x = compareValues(actual, '', column), a = compareValues(f.value ?? '', '', column), b = compareValues(f.second ?? '', '', column);

@@ -4,7 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { Archive, ArrowUpRight, Building2, CalendarDays, CalendarRange, ChevronDown, ChevronLeft, ChevronRight, Copy, Download, Ellipsis, FilePenLine, FileText, Kanban, LayoutGrid, RotateCcw, Search, Table2, Trash2, Undo2 } from "lucide-react";
+import { Archive, ArrowUpRight, Building2, CalendarDays, CalendarRange, ChevronDown, ChevronLeft, ChevronRight, Copy, Download, Ellipsis, FilePenLine, FilePlus2, FileText, Kanban, LayoutGrid, RotateCcw, Search, Table2, Trash2, Undo2 } from "lucide-react";
 import { PageHeader, Pill } from "@/components/connect/primitives";
 import { DataTable, type TableViewMode } from "@/components/connect/DataTable";
 import { Button } from "@/components/ui/button";
@@ -205,6 +205,7 @@ export function RepositoryWorkspace() {
   const [query, setQuery] = useState("");
   const [categorySelection, setCategorySelection] = useState<string[]>([]);
   const [zoneSelection, setZoneSelection] = useState<string[]>([]);
+  const [filterResetKey, setFilterResetKey] = useState(0);
   const allRows = repositoryRows(drafts, approvals, signaturePackets, negotiations, repositoryRecords);
   const rows = (persona === "Supplier" ? supplierSharedContracts(allRows) : rowsForPersona(persona, allRows)).map((row) => {
     const record = repositoryRecords.find((r) => r.id === row.id) ?? newRepositoryState(row);
@@ -265,6 +266,15 @@ export function RepositoryWorkspace() {
     if (ordering === "value") return b.value - a.value;
     return a.supplier.localeCompare(b.supplier, undefined, { numeric: true });
   });
+  const hasRepositoryFilters = Boolean(query.trim() || categorySelection.length || zoneSelection.length || quick !== "All");
+  const resetRepositoryFilters = () => { setQuery(""); setCategorySelection([]); setZoneSelection([]); setQuick("All"); setFilterResetKey((key) => key + 1); };
+  const repositoryEmpty = rows.length === 0
+    ? <div className="mx-auto max-w-md py-12 text-center"><h3 className="font-semibold">Your contract workspace starts here</h3><p className="mt-2 text-sm text-muted-foreground">Create your first contract to track drafts, approvals, signatures and renewals in one place.</p><Button asChild className="mt-4"><Link to="/contract-creation"><FilePlus2 />Create contract</Link></Button></div>
+    : query.trim()
+      ? <div className="mx-auto max-w-md py-10 text-center"><h3 className="font-semibold">No contracts found for “{query.trim()}”</h3><p className="mt-2 text-sm text-muted-foreground">Check the spelling or try a broader search.</p></div>
+      : hasRepositoryFilters
+        ? <div className="mx-auto max-w-md py-10 text-center"><h3 className="font-semibold">No contracts match these filters</h3><p className="mt-2 text-sm text-muted-foreground">Clear a filter or choose a wider category or zone to see more contracts.</p><Button type="button" variant="outline" className="mt-4" onClick={resetRepositoryFilters}><RotateCcw />Clear filters</Button></div>
+        : <div className="mx-auto max-w-md py-10 text-center"><h3 className="font-semibold">Nothing in this view yet</h3><p className="mt-2 text-sm text-muted-foreground">Try another status or date range to see contracts here.</p></div>;
   const openPreview = (id: string) => {
     setPreviewId(id);
     setViewedIds(previous => {
@@ -418,7 +428,7 @@ export function RepositoryWorkspace() {
           <div className="space-y-2">{items.map(recordCard)}</div>
         </section>;
       })}
-    </div> : <p className="rounded-sm border bg-card p-10 text-center text-sm text-muted-foreground">No contracts match this view.</p>}
+    </div> : <div className="rounded-sm border bg-card px-4">{repositoryEmpty}</div>}
   </div> : repositoryView === "timeline" ? (() => {
     const today = new Date();
     const currentMonthIndex = 36;
@@ -442,7 +452,7 @@ export function RepositoryWorkspace() {
           <div className="space-y-1.5 p-1.5">{week.rows.map((row) => { const date = getDate(row)!; const tone = row.workflowStatus === "Active" ? "border-l-favorable bg-favorable-soft/60" : row.workflowStatus === "Expired" ? "border-l-destructive bg-destructive/5" : "border-l-primary bg-primary-soft/50"; return <Tooltip key={row.id}><TooltipTrigger asChild><button type="button" onClick={() => openRecord(row)} className={`block w-full truncate rounded-r-sm border-l-2 px-2 py-1.5 text-left text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${tone}`}><span className="block truncate font-medium">{row.title}</span><span className="mt-0.5 block truncate text-[10px] text-muted-foreground">{row.supplier} · {fmtMoney(row.value)}</span></button></TooltipTrigger><TooltipContent side="top" className="max-w-72"><p className="font-semibold">{row.title}</p><p>{row.supplier} · {fmtMoney(row.value)}</p><p>{dateProperty === "end" ? "Expires" : "Starts"} {formatShortDate(row[dateProperty])} · {row.workflowStatus}</p></TooltipContent></Tooltip>; })}</div>
         </div>)}</div>
       </section>)}</div></div>
-      {!orderedFiltered.length && <p className="rounded-sm border bg-card p-10 text-center text-sm text-muted-foreground">No contracts match this view.</p>}</div>
+      {!orderedFiltered.length && <div className="rounded-sm border bg-card px-4">{repositoryEmpty}</div>}</div>
     </TooltipProvider>;
   })() : repositoryView === "calendar" ? (() => {
     const weekStart = (date: Date) => { const value = new Date(date); value.setDate(value.getDate() - ((value.getDay() + 6) % 7)); value.setHours(0, 0, 0, 0); return value; };
@@ -450,6 +460,7 @@ export function RepositoryWorkspace() {
     const days = dateScale === "weeks" ? 7 : 42;
     const cells = Array.from({ length: days }, (_, index) => { const date = new Date(firstDay); date.setDate(date.getDate() + index); return date; });
     const title = dateScale === "months" ? calendarCursor.toLocaleDateString("en-US", { month: "long", year: "numeric" }) : `${cells[0]!.toLocaleDateString("en-US", { month: "short", day: "numeric" })} – ${cells[6]!.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`;
+    if (!orderedFiltered.length) return <div className="rounded-sm border bg-card px-4">{repositoryEmpty}</div>;
     return <div className="overflow-x-auto rounded-sm border bg-card p-3">
       <div className="mb-3 flex items-center justify-between gap-2"><h3 className="text-sm font-semibold">{title}</h3><div className="flex gap-1"><Button type="button" variant="outline" size="icon" aria-label="Previous period" onClick={() => setCalendarCursor((previous) => { const next = new Date(previous); if (dateScale === "months") { next.setDate(1); next.setMonth(next.getMonth() - 1); } else next.setDate(next.getDate() - 7); return next; })}><ChevronLeft className="size-4" /></Button><Button type="button" variant="outline" size="icon" aria-label="Next period" onClick={() => setCalendarCursor((previous) => { const next = new Date(previous); if (dateScale === "months") { next.setDate(1); next.setMonth(next.getMonth() + 1); } else next.setDate(next.getDate() + 7); return next; })}><ChevronRight className="size-4" /></Button></div></div>
       <div className="grid min-w-[42rem] grid-cols-7 border-l border-t">{["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((day) => <div key={day} className="border-b border-r bg-muted/40 px-2 py-1.5 text-xs font-medium text-muted-foreground">{day}</div>)}
@@ -466,7 +477,7 @@ export function RepositoryWorkspace() {
       <div className="mt-4 flex min-w-0 items-center gap-2 border-t pt-3"><Building2 className="size-4 shrink-0 text-muted-foreground" /><span className="truncate text-sm">{row.supplier}</span></div>
       <div className="mt-3 flex items-center justify-between gap-3 text-xs text-muted-foreground"><span>{row.owner || "Unassigned"}</span><span className="tabular-nums">Expires {formatShortDate(row.end)}</span></div>
     </div>
-  </button>) : <p className="rounded-sm border bg-card p-10 text-center text-sm text-muted-foreground sm:col-span-2 xl:col-span-3">No contracts match this view.</p>}</div>;
+  </button>) : <div className="rounded-sm border bg-card px-4 sm:col-span-2 xl:col-span-3">{repositoryEmpty}</div>}</div>;
   const selected = defaults;
   function exportExcel() {
     const data = [["CW Number", "Contract Name", "Supplier", ...selected.map((c) => labels[c])], ...filtered.map((r) => [r.id, r.title, r.supplier, ...selected.map((c) => r[c] ?? "")])];
@@ -508,7 +519,7 @@ export function RepositoryWorkspace() {
         </Popover>
       </div>
       <div className={previewId ? "grid min-w-0 items-start gap-3 grid-cols-[minmax(0,1fr)_minmax(320px,43%)] max-[680px]:grid-cols-1" : "min-w-0"}>
-      <DataTable tableId="repository-procurement-columns-v1" rows={orderedFiltered} rowKey={(c) => c.id} pageSize={15} enableHeaderFilters hideTableMeta viewModes={viewModes} activeViewMode={repositoryView} onViewModeChange={(mode) => setRepositoryView(mode as RepositoryView)} viewSettings={viewSettings} customBody={customBody} toolbar={(columnCustomizer) => <div className="grid w-full min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(15rem,1.4fr)_auto]">
+      <DataTable tableId="repository-procurement-columns-v1" rows={orderedFiltered} rowKey={(c) => c.id} pageSize={15} enableHeaderFilters hideTableMeta empty={repositoryEmpty} filterResetKey={filterResetKey} viewModes={viewModes} activeViewMode={repositoryView} onViewModeChange={(mode) => setRepositoryView(mode as RepositoryView)} viewSettings={viewSettings} customBody={customBody} toolbar={(columnCustomizer) => <div className="grid w-full min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(15rem,1.4fr)_auto]">
         <TreeMultiSelect label="Category & subcategory" emptyLabel="All categories" groups={CATEGORY_GROUPS} value={categorySelection} onApply={setCategorySelection} />
         <TreeMultiSelect label="Zone & country" emptyLabel="All zones" groups={geographyGroups} value={zoneSelection} onApply={setZoneSelection} emptyGroupText="No countries in current contracts" />
         <div className="relative min-w-0 sm:col-span-2 xl:col-span-1">
