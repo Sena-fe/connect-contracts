@@ -60,8 +60,20 @@ function DraftsEmptyState() {
   </div>;
 }
 
-function WorkSection({ title, description, icon: Icon, items, empty, href, linkLabel }: {
-  title: string; description: string; icon: LucideIcon; items: WorkItem[]; empty: string; href?: string; linkLabel?: string;
+function WorkEmptyState({ icon: Icon, title, body }: { icon: LucideIcon; title: string; body: string }) {
+  return <div className="flex min-h-36 items-center gap-4 px-5 py-6">
+    <span aria-hidden="true" className="grid size-14 shrink-0 place-items-center rounded-2xl bg-primary-soft text-primary">
+      <Icon className="size-7" strokeWidth={1.7} />
+    </span>
+    <div className="min-w-0">
+      <p className="text-sm font-semibold">{title}</p>
+      <p className="mt-1 max-w-sm text-sm leading-5 text-muted-foreground">{body}</p>
+    </div>
+  </div>;
+}
+
+function WorkSection({ title, description, icon: Icon, items, empty, emptyState, href, linkLabel }: {
+  title: string; description: string; icon: LucideIcon; items: WorkItem[]; empty: string; emptyState?: { icon: LucideIcon; title: string; body: string }; href?: string; linkLabel?: string;
 }) {
   return <section className="min-w-0 rounded-lg border bg-card" aria-label={title}>
     <header className="flex items-start gap-3 border-b px-4 py-3">
@@ -76,7 +88,7 @@ function WorkSection({ title, description, icon: Icon, items, empty, href, linkL
         <span className="shrink-0 text-xs font-medium text-muted-foreground">{item.label}</span>
         <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
       </Link>
-    </li>)}</ul> : title === 'Continue drafting' ? <DraftsEmptyState /> : <p className="px-4 py-5 text-sm text-muted-foreground">{empty}</p>}
+    </li>)}</ul> : title === 'Continue drafting' ? <DraftsEmptyState /> : emptyState ? <WorkEmptyState {...emptyState} /> : <p className="px-4 py-5 text-sm text-muted-foreground">{empty}</p>}
     {href && linkLabel && items.length > 4 && <div className="border-t px-4 py-2 text-xs text-muted-foreground">Showing 4 of {items.length}. <Link to={href as never} className="font-medium text-foreground underline-offset-4 hover:underline">{linkLabel}</Link></div>}
   </section>;
 }
@@ -128,9 +140,9 @@ export function BuyerHome() {
 
     <div className="grid min-w-0 gap-4 xl:grid-cols-2">
       <WorkSection title="Continue drafting" description="Your unfinished contract drafts" icon={PenLine} items={draftItems} empty="No unfinished drafts. Start a contract when you're ready." />
-      <WorkSection title="Reviews & approvals" description="Legal pre-review and DAG decisions" icon={CheckCheck} items={reviewItems} empty="Nothing is waiting in Legal pre-review or DAG. New decisions will appear here." href="/approvals-signature" linkLabel="Open approvals" />
-      <WorkSection title="Signatures" description="Approved contracts still moving toward execution" icon={Send} items={signatureItems} empty="No signature packets need attention. We’ll show them here once a contract is ready to sign." href="/signature" linkLabel="Open signatures" />
-      <WorkSection title="Renewals to plan" description="Notice deadlines and reviews due in the next 90 days" icon={RefreshCw} items={renewalItems} empty="No renewal deadlines in the next 90 days. Upcoming notice dates will appear here." href="/renewals" linkLabel="All renewals" />
+      <WorkSection title="Reviews & approvals" description="Legal pre-review and DAG decisions" icon={CheckCheck} items={reviewItems} empty="Nothing is waiting in Legal pre-review or DAG. New decisions will appear here." emptyState={{ icon: CheckCheck, title: 'The approval queue is having a quiet day.', body: 'Legal pre-reviews and DAG decisions that need your attention will show up here as soon as they arrive.' }} href="/approvals-signature" linkLabel="Open approvals" />
+      <WorkSection title="Signatures" description="Approved contracts still moving toward execution" icon={Send} items={signatureItems} empty="No signature packets need attention. We’ll show them here once a contract is ready to sign." emptyState={{ icon: PenLine, title: 'No pens waiting on you. For now.', body: 'Approved agreements ready for signature and packets in progress will appear here.' }} href="/signature" linkLabel="Open signatures" />
+      <WorkSection title="Renewals to plan" description="Notice deadlines and reviews due in the next 90 days" icon={RefreshCw} items={renewalItems} empty="No renewal deadlines in the next 90 days. Upcoming notice dates will appear here." emptyState={{ icon: RefreshCw, title: 'No renewals knocking. (Yet.)', body: 'Notice deadlines and reviews due in the next 90 days will appear here. Enjoy the clear runway.' }} href="/renewals" linkLabel="All renewals" />
     </div>
   </div>;
 }
