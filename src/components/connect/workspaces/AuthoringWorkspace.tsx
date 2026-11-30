@@ -7,6 +7,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { SearchSelect } from '@/components/connect/SearchSelect';
 import { TreeMultiSelect, type TreeSelectGroup } from '@/components/connect/TreeMultiSelect';
 import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@/components/ui/input-group';
 import { PricingVolumeEditor } from '@/components/connect/PricingVolumeEditor';
 import { Link } from '@tanstack/react-router';
@@ -255,7 +256,8 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
   }
   async function review() { setBusy(true); setFindings(await simulateAI(authoringFindings(draft))); setBusy(false); }
   function exportDocument() {
-    const text = `${draft.title}\n${draft.id} · ${template?.name}\n${draft.entity} / ${draft.supplier}\nEffective: ${draft.start} · End: ${draft.end}\nCommitted value: ${commercial ? fmtAmount(draft.value) : '0'} ${currency}\nPayment terms: ${draft.paymentTiers ? paymentTiersText(draft.paymentTiers) : `${draft.paymentDays} days`}\nLegal: ${legalOk ? `validated v${draft.legal?.version}` : 'not validated'}\nScope: ${draft.scope}\nParent agreement: ${draft.parentId || 'None'}\nGoverning law: ${draft.law}\n\n${draft.clauses.map((c, i) => `${i + 1}. ${c.name}\n${clausePlainText(c.text)}`).join('\n\n')}\n\nDRAFT · Fictional presentation document · Not executed`;
+    const pricingVolumeText = draft.pricingVolume ? `\n\nPricing & volume\n${draft.pricingVolume.columns.map(column => column.label).join(' | ')}\n${draft.pricingVolume.rows.map(row => row.join(' | ')).join('\n')}` : '';
+    const text = `${draft.title}\n${draft.id} · ${template?.name}\n${draft.entity} / ${draft.supplier}\nEffective: ${draft.start} · End: ${draft.end}\nCommitted value: ${commercial ? fmtAmount(draft.value) : '0'} ${currency}\nPayment terms: ${draft.paymentTiers ? paymentTiersText(draft.paymentTiers) : `${draft.paymentDays} days`}\nLegal: ${legalOk ? `validated v${draft.legal?.version}` : 'not validated'}\nScope: ${draft.scope}\nParent agreement: ${draft.parentId || 'None'}\nGoverning law: ${draft.law}${pricingVolumeText}\n\n${draft.clauses.map((c, i) => `${i + 1}. ${c.name}\n${clausePlainText(c.text)}`).join('\n\n')}\n\nDRAFT · Fictional presentation document · Not executed`;
     const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' })); const a = document.createElement('a'); a.href = url; a.download = `${draft.id}-draft.txt`; a.click(); URL.revokeObjectURL(url);
   }
   const hl = (s: StepId) => (step === s ? 'rounded bg-primary-soft/70 px-1 -mx-1 transition-colors' : 'transition-colors');
@@ -355,7 +357,10 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
             <div className="text-sm font-medium">Payment terms<div className="mt-1"><InputGroup className="h-10"><InputGroupInput aria-label="Payment terms in days" inputMode="numeric" value={draft.paymentDays} onChange={e => update({ paymentDays: e.target.value.replace(/[^0-9]/g, '') })} placeholder="Number of days"/><InputGroupAddon align="inline-end"><InputGroupText>days</InputGroupText></InputGroupAddon></InputGroup></div>{draft.paymentDays !== String(pay.days) ? <button type="button" onClick={() => update({ paymentDays: String(pay.days) })} className="mt-1 inline-flex items-center gap-1 rounded-full bg-primary-soft px-2 py-0.5 text-xs font-normal hover:underline"><Lightbulb className="size-3" />Suggested for {pay.category}: {pay.days} days</button> : <span className="mt-1 block text-xs font-normal text-favorable">Matches {pay.category} suggestion</span>}</div>
           </div> : <p className="rounded-md bg-muted p-3 text-sm">A {type} has no committed value — just dates and law.</p>}
           {commercial && <PaymentTiersEditor value={draft.paymentTiers} onChange={v => update({ paymentTiers: v })} />}
-          {commercial && <PricingVolumeEditor value={draft.pricingVolume} onChange={v => update({ pricingVolume: v })} />}
+          {commercial && <div className="space-y-4 rounded-md border p-4">
+            <label className="flex items-start gap-3"><Switch checked={!!draft.pricingVolume} onCheckedChange={enabled => update({ pricingVolume: enabled ? draft.pricingVolume ?? { columns: [{ id: 'item', label: 'Item' }, { id: 'price', label: 'Unit price' }, { id: 'volume', label: 'Volume' }], rows: [['', '', '']] } : undefined })} aria-label="Add a pricing table"/><span><span className="block text-sm font-medium">Add pricing table</span><span className="mt-0.5 block text-xs font-normal text-muted-foreground">Include item pricing and volume details in this agreement.</span></span></label>
+            {draft.pricingVolume && <PricingVolumeEditor value={draft.pricingVolume} onChange={v => update({ pricingVolume: v })} />}
+          </div>}
           <div className="text-sm font-medium">Governing law<div className="mt-1 flex flex-wrap gap-1">{['England and Wales', 'New York', 'Illinois'].map(law => <button key={law} type="button" onClick={() => update({ law, clauses: draft.clauses.map(c => c.name === 'Governing Law' ? { ...c, text: `This Agreement is governed by the laws of ${law}.`, position: law === 'England and Wales' ? 'Standard' : 'Fallback' } : c) })} className={`rounded-full border px-3 py-1 text-sm ${draft.law === law ? 'border-foreground bg-foreground text-background' : 'hover:bg-muted'}`}>{law}</button>)}</div></div>
           <label className="flex items-center gap-2 rounded-md border p-3 text-sm"><input type="checkbox" checked={draft.personalData} onChange={e => update({ personalData: e.target.checked })} />The supplier will process personal data</label>
         </div>}
@@ -445,6 +450,13 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
             <p className="mt-1 text-center text-xs text-muted-foreground">{template?.name}</p>
             <p className={`mt-6 ${hl('type')}`}>This agreement is made between <b>{doc.entity}</b> (“Buyer”) and <b>{doc.supplier}</b> (“Supplier”){doc.parentId && <> under master agreement <b>{doc.parentId}</b></>}.</p>
             <p className={`mt-3 ${hl('terms')}`}>It is effective from <b>{doc.start || '—'}</b> until <b>{doc.end || '—'}</b>{commercial && <>, with a committed value of <b>{fmtAmount(doc.value)} {docCurrency}</b> payable {doc.paymentTiers ? <b>as follows: {paymentTiersText(doc.paymentTiers)}</b> : <>within <b>{doc.paymentDays} days</b></>}</>}, and is governed by the laws of <b>{doc.law}</b>.{doc.personalData && ' The Supplier will process personal data on the Buyer’s behalf.'}</p>
+            {doc.pricingVolume && <section className="mt-6 break-inside-avoid">
+              <h2 className="mb-2 text-sm font-bold">Pricing & volume</h2>
+              <table className="w-full border-collapse text-left text-[11px] leading-snug">
+                <thead><tr>{doc.pricingVolume.columns.map(column => <th key={column.id} className="border border-foreground/30 bg-muted/60 px-2 py-1.5 font-bold">{column.label || '—'}</th>)}</tr></thead>
+                <tbody>{doc.pricingVolume.rows.length ? doc.pricingVolume.rows.map((row, rowIndex) => <tr key={rowIndex}>{doc.pricingVolume?.columns.map((column, columnIndex) => <td key={column.id} className="border border-foreground/25 px-2 py-1.5">{row[columnIndex] || '—'}</td>)}</tr>) : <tr><td colSpan={doc.pricingVolume.columns.length} className="border border-foreground/25 px-2 py-2 text-muted-foreground">No pricing rows added.</td></tr>}</tbody>
+              </table>
+            </section>}
             <h2 className={`mt-6 text-sm font-bold uppercase tracking-wide ${hl('clauses')}`}>Scope</h2>
             <p className={`mt-1 whitespace-pre-wrap ${hl('clauses')}`}>{doc.scope || <span className="text-muted-foreground">Describe the scope…</span>}</p>
             {doc.clauses.map((c, i) => {
