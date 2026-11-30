@@ -390,7 +390,7 @@ export function RepositoryWorkspace() {
         {!row.archived && action("Continue editing", <FilePenLine className="size-4"/>, () => editDraft(row.id, row.draft?.status === "Negotiation" ? "negotiation" : "authoring"))}
       </> : <>
         {!row.archived && action("Duplicate as a new draft", <Copy className="size-4"/>, () => duplicateContract(row))}
-        {!row.archived && row.workflowStatus === "Active" && action("Start an amendment", <FilePenLine className="size-4"/>, () => navigate({ to: "/amendments", search: { contractId: row.id } }))}
+        {!row.archived && row.workflowStatus === "Active" && action("Start an amendment", <FilePlus2 className="size-4"/>, () => navigate({ to: "/amendments", search: { contractId: row.id } }))}
         {!row.archived && row.workflowStatus === "Expired" && !["Terminated", "Closed"].includes(row.stage) && action("Start renewal", <RotateCcw className="size-4"/>, () => navigate({ to: "/renewals", search: { contractId: row.id } }))}
       </>}
       <Popover open={actionMenuId === row.id} onOpenChange={(open) => setActionMenuId(open ? row.id : null)}>
