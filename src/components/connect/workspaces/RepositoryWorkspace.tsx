@@ -186,6 +186,7 @@ export function RepositoryWorkspace() {
   const ctx = useRequests(); const { drafts, approvals, signaturePackets, negotiations, repositoryRecords } = ctx;
   const navigate = useNavigate();
   const [confirm, ask] = useConfirm();
+  const [actionMenuId, setActionMenuId] = useState<string | null>(null);
   const [quick, setQuick] = useState<"All" | "Owned" | "Expired" | "Approval" | "Signature" | "Archived">("All"); const { persona } = usePersona();
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [supplierProfileName, setSupplierProfileName] = useState<string | null>(null);
@@ -370,21 +371,33 @@ export function RepositoryWorkspace() {
     const inReview = ["On DAG", "On Signature"].includes(row.workflowStatus);
     const hasSigned = signaturePackets.some((packet) => packet.contractId === row.id && packet.signers.some((signer) => signer.status === "Signed"));
     const action = (label: string, icon: React.ReactNode, run: () => void, disabled = false) => <Tooltip key={label}><TooltipTrigger asChild><span><Button type="button" variant="ghost" size="icon" aria-label={label} title={label} disabled={disabled} onClick={run} className="size-8"><span aria-hidden>{icon}</span></Button></span></TooltipTrigger><TooltipContent>{label}</TooltipContent></Tooltip>;
+    const menuAction = (label: string, icon: React.ReactNode, run: () => void, destructive = false) => <button key={label} type="button" onClick={() => { setActionMenuId(null); run(); }} className={`flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted ${destructive ? "text-destructive" : ""}`}>{icon}<span>{label}</span></button>;
+    const canTerminate = !row.archived && ["Active", "Renewal", "Expired"].includes(row.stage);
+    const canArchive = !row.archived && (!inReview || Boolean(row.workflowWithdrawal));
     return <TooltipProvider delayDuration={350}><div className="flex items-center justify-end gap-0.5" onClick={(event) => event.stopPropagation()}>
-      {action("Open contract", <ArrowUpRight className="size-4"/>, () => openRecord(row))}
-      {!row.archived && action("Duplicate as a new draft", <Copy className="size-4"/>, () => duplicateContract(row))}
-      {isDraft && !row.archived && action(row.draft ? "Continue draft" : "Open draft", <FilePenLine className="size-4"/>, () => editDraft(row.id, row.draft?.status === "Negotiation" ? "negotiation" : "authoring"))}
-      {isDraft && !row.archived && (row.draft || row.workflowWithdrawal) && action(row.workflowWithdrawal ? "Archive withdrawn contract" : "Archive draft", <Archive className="size-4"/>, () => ask({ title: row.workflowWithdrawal ? "Archive this withdrawn contract?" : "Archive this draft?", description: "The record will leave the active workflow and stay in the repository. You can restore it later; only drafts can be permanently deleted.", confirm: "Archive record", run: () => archiveDraft(row) }))}
-      {isDraft && row.archived && row.draft?.status === "Draft" && action("Permanently delete archived draft", <Trash2 className="size-4"/>, () => ask({ title: "Permanently delete this draft?", description: "This removes the archived draft and its session data. This action cannot be undone.", confirm: "Delete permanently", destructive: true, run: () => permanentlyDeleteDraft(row) }))}
-      {isDraft && row.archived && action("Restore archived record", <RotateCcw className="size-4"/>, () => { const state = repositoryRecords.find((record) => record.id === row.id); if (state) { ctx.saveRepositoryRecord(archiveRepository(state, "")); toast.success("Record restored to the Contracts repository"); } })}
-      {inReview && action(hasSigned ? row.withdrawalReview ? "Legal and Procurement review requested" : "Request Legal and Procurement review" : "Withdraw from workflow", <Undo2 className="size-4"/>, () => hasSigned
-        ? ask({ title: "Route for Legal and Procurement review?", description: "A signer has already signed, so direct withdrawal is blocked. This records a review request in the contract activity; signatures stay unchanged and no message is sent.", confirm: "Request review", run: () => requestSignedWithdrawalReview(row) })
-        : ask({ title: "Withdraw this contract from workflow?", description: "The workflow will stop and remain in history. No notice or email will be sent. You can archive the record after withdrawal.", confirm: "Withdraw from workflow", destructive: true, run: () => withdrawWorkflow(row) }), hasSigned && Boolean(row.withdrawalReview))}
-      {row.workflowStatus === "Active" && action("Start an amendment", <FilePenLine className="size-4"/>, () => navigate({ to: "/amendments", search: { contractId: row.id } }))}
-      {row.workflowStatus === "Expired" && !["Terminated", "Closed"].includes(row.stage) && <>
-        {action("Start renewal", <RotateCcw className="size-4"/>, () => navigate({ to: "/renewals", search: { contractId: row.id } }))}
+      {isDraft ? <>
+        {!row.archived && action("Duplicate as a new draft", <Copy className="size-4"/>, () => duplicateContract(row))}
+        {!row.archived && action("Continue editing", <FilePenLine className="size-4"/>, () => editDraft(row.id, row.draft?.status === "Negotiation" ? "negotiation" : "authoring"))}
+      </> : <>
+        {action("Open contract", <ArrowUpRight className="size-4"/>, () => openRecord(row))}
+        {!row.archived && action("Duplicate as a new draft", <Copy className="size-4"/>, () => duplicateContract(row))}
+        {!row.archived && row.workflowStatus === "Active" && action("Start an amendment", <FilePenLine className="size-4"/>, () => navigate({ to: "/amendments", search: { contractId: row.id } }))}
+        {!row.archived && row.workflowStatus === "Expired" && !["Terminated", "Closed"].includes(row.stage) && action("Start renewal", <RotateCcw className="size-4"/>, () => navigate({ to: "/renewals", search: { contractId: row.id } }))}
       </>}
-      {!row.archived && ["Active", "Renewal", "Expired"].includes(row.stage) && <Popover><PopoverTrigger asChild><Button type="button" variant="ghost" size="icon" aria-label="More contract actions" title="More contract actions" className="size-8"><Ellipsis className="size-4"/></Button></PopoverTrigger><PopoverContent align="end" className="w-48 p-1"><button type="button" onClick={() => navigate({ to: "/amendments", search: { contractId: row.id } })} className="w-full rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted">Request termination</button></PopoverContent></Popover>}
+      <Popover open={actionMenuId === row.id} onOpenChange={(open) => setActionMenuId(open ? row.id : null)}>
+        <PopoverTrigger asChild><Button type="button" variant="ghost" size="icon" aria-label="More contract actions" title="More contract actions" className="size-8"><Ellipsis className="size-4"/></Button></PopoverTrigger>
+        <PopoverContent align="end" className="w-56 p-1">
+          {inReview && !hasSigned && menuAction("Withdraw from workflow", <Undo2 className="size-4"/>, () => ask({ title: "Withdraw this contract from workflow?", description: "The workflow will stop and remain in history. No notice or email will be sent. You can archive the record after withdrawal.", confirm: "Withdraw from workflow", destructive: true, run: () => withdrawWorkflow(row) }), true)}
+          {inReview && hasSigned && !row.withdrawalReview && menuAction("Request Legal and Procurement review", <Undo2 className="size-4"/>, () => ask({ title: "Route for Legal and Procurement review?", description: "A signer has already signed, so direct withdrawal is blocked. This records a review request in the contract activity; signatures stay unchanged and no message is sent.", confirm: "Request review", run: () => requestSignedWithdrawalReview(row) }), false)}
+          {canTerminate && menuAction("Request termination", <FileText className="size-4"/>, () => navigate({ to: "/amendments", search: { contractId: row.id } }), true)}
+          {canArchive && menuAction(row.workflowWithdrawal ? "Archive withdrawn contract" : "Archive", <Archive className="size-4"/>, () => ask({ title: row.workflowWithdrawal ? "Archive this withdrawn contract?" : "Archive this record?", description: "The record will leave the active repository view and can be restored from Archived. Permanent deletion is limited to archived drafts.", confirm: "Archive record", run: () => archiveDraft(row) }))}
+          {row.archived && <>
+            {menuAction("Restore archived record", <RotateCcw className="size-4"/>, () => { const state = repositoryRecords.find((record) => record.id === row.id); if (state) { ctx.saveRepositoryRecord(archiveRepository(state, "")); toast.success("Record restored to the Contracts repository"); } })}
+            {row.draft?.status === "Draft" && menuAction("Permanently delete draft", <Trash2 className="size-4"/>, () => ask({ title: "Permanently delete this draft?", description: "This removes the archived draft and its session data. This action cannot be undone.", confirm: "Delete permanently", destructive: true, run: () => permanentlyDeleteDraft(row) }), true)}
+          </>}
+          {inReview && hasSigned && <p className="px-2 py-1.5 text-xs text-muted-foreground">{row.withdrawalReview ? "Legal and Procurement review is requested." : "A signed packet cannot be withdrawn directly."}</p>}
+        </PopoverContent>
+      </Popover>
     </div></TooltipProvider>;
   };
   const recordCard = (row: Row) => <button key={row.id} type="button" onClick={() => openRecord(row)} className="w-full rounded-sm border bg-card p-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
