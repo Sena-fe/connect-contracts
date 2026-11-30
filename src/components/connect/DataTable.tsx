@@ -64,7 +64,7 @@ function ColumnMenu<T>({ column, rows, active, onFilter, onSort }: { column: Col
         <Button variant="ghost" className="h-8 w-full justify-start" onClick={() => onSort(false)}><ArrowUp className="size-4" />{labelUp}</Button>
         <Button variant="ghost" className="h-8 w-full justify-start" onClick={() => onSort(true)}><ArrowDown className="size-4" />{labelDown}</Button>
         <div className="my-1 border-t" />
-        <Popover open={textOpen} onOpenChange={setTextOpen}><PopoverTrigger asChild><Button variant="ghost" className="h-8 w-full justify-between">{column.filterKind === 'text' || !column.filterKind ? 'Text filters' : 'Value filters'}<ChevronRight className="size-4" /></Button></PopoverTrigger>
+        <Popover open={textOpen} onOpenChange={setTextOpen}><PopoverTrigger asChild><Button variant="ghost" className="h-8 w-full justify-between" onMouseEnter={() => setTextOpen(true)} onFocus={() => setTextOpen(true)}>{column.filterKind === 'text' || !column.filterKind ? 'Text filters' : 'Value filters'}<ChevronRight className="size-4" /></Button></PopoverTrigger>
           <PopoverContent align="start" side="right" className="w-64 p-1"><div className="max-h-72 overflow-y-auto">
             {filterOperators.map(([key, label], i) => <div key={key}>{[2, 5, 7, 11].includes(i) && <div className="my-1 border-t" />}<button type="button" onClick={() => applyOperator(key, active?.value ?? '', active?.second ?? '')} className={`w-full rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted ${active?.op === key ? 'bg-muted font-medium' : ''}`}>{label}</button></div>)}
           </div>

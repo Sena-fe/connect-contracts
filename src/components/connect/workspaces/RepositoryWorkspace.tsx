@@ -163,7 +163,7 @@ export function RepositoryWorkspace() {
         }
       />
       <div className="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="Quick filters">
-        {([["All", "All"], ["Owned", "Owned by me"], ["Approval", "On DAG"], ["Signature", "Awaiting signature"], ["Expired", "Expired"]] as const).map(([k, l]) => (
+        {([["All", "All"], ["Owned", "Owned by me"], ["Approval", "On DAG"], ["Signature", "On Signature"], ["Expired", "Expired"]] as const).map(([k, l]) => (
           <button key={k} type="button" aria-pressed={quick === k} onClick={() => setQuick(k)} className={`rounded-full border px-3 py-1 text-xs font-medium ${quick === k ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:bg-muted"}`}>{l}</button>
         ))}
         {(quick === "Approval" || quick === "Signature") && persona !== "Supplier" && <Link to="/approvals-signature" className="ml-auto text-xs font-medium text-primary hover:underline">Open approve & sign workspace →</Link>}
