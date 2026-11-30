@@ -35,6 +35,7 @@ import { TreeMultiSelect, type TreeSelectGroup } from "@/components/connect/Tree
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useConfirm } from "@/components/connect/workspaces/ExecutionKit";
+import { CreateContractMenu } from "@/components/connect/CreateContractMenu";
 const columns = [
   "type",
   "start",
@@ -269,7 +270,7 @@ export function RepositoryWorkspace() {
   const hasRepositoryFilters = Boolean(query.trim() || categorySelection.length || zoneSelection.length || quick !== "All");
   const resetRepositoryFilters = () => { setQuery(""); setCategorySelection([]); setZoneSelection([]); setQuick("All"); setFilterResetKey((key) => key + 1); };
   const repositoryEmpty = rows.length === 0
-    ? <div className="mx-auto max-w-md py-12 text-center"><h3 className="font-semibold">Your contract workspace starts here</h3><p className="mt-2 text-sm text-muted-foreground">Create your first contract to track drafts, approvals, signatures and renewals in one place.</p><Button asChild className="mt-4"><Link to="/contract-creation"><FilePlus2 />Create contract</Link></Button></div>
+    ? <div className="mx-auto max-w-md py-12 text-center"><h3 className="font-semibold">Your contract workspace starts here</h3><p className="mt-2 text-sm text-muted-foreground">Create your first contract to track drafts, approvals, signatures and renewals in one place.</p><div className="mt-4 flex justify-center"><CreateContractMenu /></div></div>
     : query.trim()
       ? <div className="mx-auto max-w-md py-10 text-center"><h3 className="font-semibold">No contracts found for “{query.trim()}”</h3><p className="mt-2 text-sm text-muted-foreground">Check the spelling or try a broader search.</p></div>
       : hasRepositoryFilters
@@ -498,7 +499,7 @@ export function RepositoryWorkspace() {
         description="All your contracts, together in one place."
         right={
           <div className="flex flex-wrap gap-2">
-            {canAct(persona, "draft.edit") && <Button asChild><Link to="/contract-creation">Create contract</Link></Button>}
+            {canAct(persona, "draft.edit") && <CreateContractMenu />}
             <Button variant="outline" onClick={exportExcel}>
               <Download className="size-4" />
               Export Excel

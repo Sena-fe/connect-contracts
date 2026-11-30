@@ -4,6 +4,7 @@ import { ArrowRight, CheckCheck, FilePlus2, PenLine, RefreshCw, Send, Sparkles }
 import type { LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useRequests } from '@/components/connect/RequestContext';
+import { CreateContractMenu } from '@/components/connect/CreateContractMenu';
 import { repositoryRows, consoleReport } from '@/data/contracts';
 
 type WorkItem = {
@@ -55,7 +56,7 @@ function DraftsEmptyState() {
     <div className="min-w-0">
       <p className="text-sm font-semibold">{message.title}</p>
       <p className="mt-1 max-w-sm text-sm leading-5 text-muted-foreground">{message.body}</p>
-      <Button asChild size="sm" variant="outline" className="mt-4"><Link to="/contract-creation"><FilePlus2 />{message.action}</Link></Button>
+      <CreateContractMenu label={message.action} size="sm" variant="outline" className="mt-4" />
     </div>
   </div>;
 }
@@ -135,7 +136,7 @@ export function BuyerHome() {
   return <div className="space-y-5">
     <header className="flex flex-wrap items-end justify-between gap-4">
       <div><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Procurement workspace</p><h1 className="mt-1 text-2xl font-semibold tracking-tight">My Work</h1><p className="mt-1 max-w-2xl text-sm text-muted-foreground">Pick up contract work where it needs you: drafts, reviews, signatures and renewals.</p></div>
-      <div className="flex flex-wrap gap-2"><Button variant="outline" asChild><Link to="/repository">View all contracts<ArrowRight /></Link></Button><Button asChild><Link to="/contract-creation"><FilePlus2 />Create contract</Link></Button></div>
+      <div className="flex flex-wrap gap-2"><Button variant="outline" asChild><Link to="/repository">View all contracts<ArrowRight /></Link></Button><CreateContractMenu /></div>
     </header>
 
     <div className="grid min-w-0 gap-4 xl:grid-cols-2">
