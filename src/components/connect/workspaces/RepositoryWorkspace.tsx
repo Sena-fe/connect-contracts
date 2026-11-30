@@ -318,7 +318,7 @@ export function RepositoryWorkspace() {
       }
       return { month, weeks };
     });
-    return <div className="space-y-3">
+    return <TooltipProvider><div className="space-y-3">
       <div className="flex items-center justify-between gap-3"><p className="text-xs text-muted-foreground">Contracts are grouped by the week they start or expire. Hover a marker for its exact date.</p><div className="flex gap-1"><Button type="button" variant="outline" size="icon" aria-label="Previous 12 months" onClick={() => setCalendarCursor((previous) => new Date(previous.getFullYear(), previous.getMonth() - 12, 1))}><ChevronLeft className="size-4" /></Button><Button type="button" variant="outline" size="icon" aria-label="Next 12 months" onClick={() => setCalendarCursor((previous) => new Date(previous.getFullYear(), previous.getMonth() + 12, 1))}><ChevronRight className="size-4" /></Button></div></div>
       <div className="space-y-3">{monthGroups.map(({ month, weeks }) => <section key={month.toISOString()} className="overflow-x-auto rounded-sm border bg-card">
         <h3 className="sticky left-0 z-10 border-b bg-muted/40 px-3 py-2 text-sm font-semibold">{month.toLocaleDateString("en-US", { month: "long", year: "numeric" })}</h3>
@@ -328,7 +328,7 @@ export function RepositoryWorkspace() {
         </div>)}</div>
       </section>)}
       {!orderedFiltered.length && <p className="rounded-sm border bg-card p-10 text-center text-sm text-muted-foreground">No contracts match this view.</p>}</div>
-    </div>;
+    </div></TooltipProvider>;
   })() : repositoryView === "calendar" ? (() => {
     const weekStart = (date: Date) => { const value = new Date(date); value.setDate(value.getDate() - ((value.getDay() + 6) % 7)); value.setHours(0, 0, 0, 0); return value; };
     const firstDay = dateScale === "weeks" ? weekStart(calendarCursor) : weekStart(new Date(calendarCursor.getFullYear(), calendarCursor.getMonth(), 1));

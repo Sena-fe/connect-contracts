@@ -117,6 +117,7 @@ export function DataTable<T>({ tableId, rows, columns, rowKey, empty = 'No recor
   };
   const [drag, setDrag] = useState<string | null>(null);
   const [filters, setFilters] = useState<Record<string, ColumnFilter>>({});
+  const [columnSearch, setColumnSearch] = useState('');
   const [page, setPage] = useState(1);
   const [viewSettingsOpen, setViewSettingsOpen] = useState(false);
   useEffect(() => { if (layout.sort) setLayout({ ...layout, sort: undefined }); }, [sortResetKey]);
@@ -162,10 +163,11 @@ export function DataTable<T>({ tableId, rows, columns, rowKey, empty = 'No recor
 
   const columnOptions = <>
       <div className="mb-1 flex items-center justify-between px-1"><span className="text-xs font-medium text-muted-foreground">Choose and reorder columns. Saved automatically.</span><Button variant="ghost" size="icon" className="size-7" aria-label="Reset columns" title="Reset columns" onClick={() => setLayout(initial(columns))}><RotateCcw className="size-3.5" /></Button></div>
-      <ul className="max-h-56 overflow-y-auto">{ordered.map(c => <li key={c.id} {...dragProps(c.id)} className={`flex cursor-grab items-center gap-2 rounded px-1 py-1.5 text-sm hover:bg-muted ${drag === c.id ? 'opacity-40' : ''}`}>
+      <div className="relative mb-2"><Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" /><Input aria-label="Search columns" placeholder="Search columns" className="h-9 pl-8" value={columnSearch} onChange={event => setColumnSearch(event.target.value)} /></div>
+      <ul className="max-h-56 overflow-y-auto">{ordered.filter(c => c.header.toLocaleLowerCase().includes(columnSearch.trim().toLocaleLowerCase())).map(c => <li key={c.id} {...dragProps(c.id)} className={`flex cursor-grab items-center gap-2 rounded px-1 py-1.5 text-sm hover:bg-muted ${drag === c.id ? 'opacity-40' : ''}`}>
         <GripVertical className="size-4 text-muted-foreground" />
         <label className="flex flex-1 items-center gap-2"><input type="checkbox" disabled={c.locked} checked={!layout.hidden.includes(c.id)} onChange={e => setLayout({ ...layout, hidden: e.target.checked ? layout.hidden.filter(h => h !== c.id) : [...layout.hidden, c.id] })} />{c.header || 'Actions'}</label>
-      </li>)}</ul>
+      </li>)}{!ordered.some(c => c.header.toLocaleLowerCase().includes(columnSearch.trim().toLocaleLowerCase())) && <li className="px-2 py-4 text-center text-sm text-muted-foreground">No matching columns.</li>}</ul>
   </>;
   const columnCustomizer = viewModes?.length ? <Popover>
     <PopoverTrigger asChild><Button variant="outline" size="default" className="h-11"><Columns3 className="size-4" />Customize table</Button></PopoverTrigger>
