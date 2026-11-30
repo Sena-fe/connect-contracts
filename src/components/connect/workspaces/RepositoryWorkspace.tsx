@@ -3,7 +3,7 @@ import { rowsForPersona, supplierSharedContracts, SUPPLIER_ORG } from "@/lib/per
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { Building2, CalendarDays, CalendarRange, ChevronDown, ChevronLeft, ChevronRight, Download, FileText, Kanban, LayoutGrid, Search, RotateCcw, Table2 } from "lucide-react";
-import { PageHeader, Pill, RiskPill } from "@/components/connect/primitives";
+import { PageHeader, Pill } from "@/components/connect/primitives";
 import { DataTable, type TableViewMode } from "@/components/connect/DataTable";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,28 +28,52 @@ import { TreeMultiSelect, type TreeSelectGroup } from "@/components/connect/Tree
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 const columns = [
   "type",
-  "value",
+  "start",
   "end",
-  "risk",
+  "actualPaymentTerm",
+  "value",
   "owner",
   "legalEntity",
   "businessUnit",
   "version",
   "tags",
+  "auctioned",
+  "savings",
+  "savingsBU",
+  "savingsLBB",
+  "inConterms",
+  "termType",
+  "paymentTermImprovement",
+  "paymentRun",
+  "volumeCommitment",
+  "awardJustification",
+  "comments",
 ] as const;
 type Column = (typeof columns)[number];
 const labels: Record<Column, string> = {
-  type: "Type",
+  type: "Contract Type",
+  start: "Start Date",
+  end: "End Date",
+  actualPaymentTerm: "Actual Payment Term",
   value: "Committed USD",
-  end: "Term end",
-  risk: "Risk",
   owner: "Owner",
-  legalEntity: "Legal entity",
+  legalEntity: "Contract Entity",
   businessUnit: "Business unit",
   version: "Version",
   tags: "Tags",
+  auctioned: "Auctioned",
+  savings: "Savings",
+  savingsBU: "Savings vs. BU",
+  savingsLBB: "Savings vs. LBB",
+  inConterms: "In Conterms",
+  termType: "Term Type",
+  paymentTermImprovement: "Payment Term Improvement",
+  paymentRun: "Payment Run",
+  volumeCommitment: "Volume Commitment",
+  awardJustification: "Award Justification",
+  comments: "Comments",
 };
-const defaults: Column[] = ["type", "value", "end", "risk"];
+const defaults: Column[] = ["start", "end", "actualPaymentTerm", "value"];
 const VIEWED_KEY = "connect-contracts:repository:last-viewed:v1";
 type Ordering = "viewed" | "changed" | "expiring" | "value" | "supplier";
 type RepositoryView = "table" | "board" | "timeline" | "calendar" | "gallery";
@@ -168,8 +192,20 @@ export function RepositoryWorkspace() {
     const record = repositoryRecords.find((r) => r.id === row.id) ?? newRepositoryState(row);
     return {
       ...row,
+      actualPaymentTerm: row.draft ? Number(row.draft.paymentDays) || null : row.contract?.paymentTerms ?? null,
       category: row.contract?.category ?? "",
       subcategory: row.contract?.subcategory ?? "",
+      auctioned: "Not set",
+      savings: null as number | null,
+      savingsBU: null as number | null,
+      savingsLBB: null as number | null,
+      inConterms: "Not set",
+      termType: "Not set",
+      paymentTermImprovement: null as number | null,
+      paymentRun: "Not set",
+      volumeCommitment: "Not set",
+      awardJustification: "Not set",
+      comments: record.notes || "Not set",
       workflowStatus: workflowStatusFor(row),
       country: /Brasil/i.test(row.legalEntity) ? "Brazil" : /Europe/i.test(row.legalEntity) ? "Germany" : /\(US\)/i.test(row.legalEntity) ? "United States" : "",
       zone: ZONE_BY_COUNTRY[/Brasil/i.test(row.legalEntity) ? "Brazil" : /Europe/i.test(row.legalEntity) ? "Germany" : /\(US\)/i.test(row.legalEntity) ? "United States" : ""] ?? "",
@@ -352,7 +388,7 @@ export function RepositoryWorkspace() {
         </Popover>
       </div>
       <div className={previewId ? "grid min-w-0 items-start gap-3 grid-cols-[minmax(0,1fr)_minmax(320px,43%)] max-[680px]:grid-cols-1" : "min-w-0"}>
-      <DataTable tableId="repository-cw-number" rows={orderedFiltered} rowKey={(c) => c.id} pageSize={15} enableHeaderFilters hideTableMeta viewModes={viewModes} activeViewMode={repositoryView} onViewModeChange={(mode) => setRepositoryView(mode as RepositoryView)} viewSettings={viewSettings} customBody={customBody} toolbar={(columnCustomizer) => <div className="grid w-full min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(15rem,1.4fr)_auto]">
+      <DataTable tableId="repository-procurement-columns-v1" rows={orderedFiltered} rowKey={(c) => c.id} pageSize={15} enableHeaderFilters hideTableMeta viewModes={viewModes} activeViewMode={repositoryView} onViewModeChange={(mode) => setRepositoryView(mode as RepositoryView)} viewSettings={viewSettings} customBody={customBody} toolbar={(columnCustomizer) => <div className="grid w-full min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(15rem,1.4fr)_auto]">
         <TreeMultiSelect label="Category & subcategory" emptyLabel="All categories" groups={CATEGORY_GROUPS} value={categorySelection} onApply={setCategorySelection} />
         <TreeMultiSelect label="Zone & country" emptyLabel="All zones" groups={geographyGroups} value={zoneSelection} onApply={setZoneSelection} emptyGroupText="No countries in current contracts" />
         <div className="relative min-w-0 sm:col-span-2 xl:col-span-1">
@@ -368,8 +404,23 @@ export function RepositoryWorkspace() {
         { id: "title", header: "Contract Name", locked: true, sort: (c) => c.title, filterKind: "text", filterValue: (c) => c.title, cell: (c) => <><Button variant="link" className="h-auto min-w-40 justify-start whitespace-normal p-0 text-left font-medium" aria-label={`Preview ${c.title}`} aria-pressed={previewId===c.id} onClick={()=>openPreview(c.id)}>{c.title}</Button><div className="text-xs text-muted-foreground">{c.archived ? "Archived" : c.draft ? "Authored draft" : `v${c.version}`}</div></> },
         { id: "supplier", header: "Supplier", locked: true, sort: (c) => c.supplier, filterKind: "text", filterValue: (c) => c.supplier, cell: (c) => <span className="whitespace-nowrap">{c.supplier}</span> },
         { id: "progress", header: "Progress", sort: (c: Row) => BOARD_STATUSES.indexOf(c.workflowStatus), filterKind: "text", filterValue: (c: Row) => c.workflowStatus, cell: (c: Row) => <RepositoryProgressCell row={c} draft={drafts.find((draft) => draft.id === c.id)} approval={approvals.find((approval) => approval.id === c.id)} packet={signaturePackets.filter((packet) => packet.contractId === c.id && packet.status !== "Voided").at(-1)} canRenew={canAct(persona, "draft.edit")} supplierReviewComplete={negotiations.find((negotiation) => negotiation.id === c.id)?.status === "Agreed"} /> },
-        { id: "waiting", header: "Waiting on", className: "whitespace-nowrap", sort: (c: Row) => c.waiting.party, filterKind: "text", filterValue: (c: Row) => c.waiting.party, cell: (c: Row) => c.waiting.party === "Nobody" ? <span className="text-xs text-muted-foreground">On track</span> : <><span className="text-sm font-medium">{c.waiting.party}</span><div className="text-xs text-muted-foreground">{c.waiting.reason}</div></> },
-        ...columns.map((key) => ({ id: key, header: labels[key], hidden: !defaults.includes(key), className: "whitespace-nowrap", filterKind: (key === "value" ? "number" : key === "end" ? "date" : "text") as "number" | "date" | "text", filterValue: (c: Row) => key === "risk" ? c.risk ?? "Not assessed" : (c[key] as string | number) ?? "", sort: (c: Row) => key === "risk" ? ((({ high: 3, medium: 2, low: 1 }) as Record<string, number>)[c.risk ?? ""] ?? 0) : (c[key] as string | number) ?? "", cell: (c: Row) => key === "risk" ? (c.risk ? <RiskPill risk={c.risk} /> : <Pill>Not assessed</Pill>) : key === "value" ? fmtMoney(c.value) : key === "end" ? <>{c.end || "Not set"}<div className="text-xs text-muted-foreground">{c.end ? `${daysUntil(c.end)} days` : ""}</div></> : String(c[key] ?? "—") })),
+        { id: "waiting", header: "Waiting on", hidden: true, className: "whitespace-nowrap", sort: (c: Row) => c.waiting.party, filterKind: "text", filterValue: (c: Row) => c.waiting.party, cell: (c: Row) => c.waiting.party === "Nobody" ? <span className="text-xs text-muted-foreground">On track</span> : <><span className="text-sm font-medium">{c.waiting.party}</span><div className="text-xs text-muted-foreground">{c.waiting.reason}</div></> },
+        ...columns.map((key) => ({
+          id: key,
+          header: labels[key],
+          hidden: !defaults.includes(key),
+          className: "whitespace-nowrap",
+          filterKind: (["value", "actualPaymentTerm", "savings", "savingsBU", "savingsLBB", "paymentTermImprovement"].includes(key) ? "number" : key === "start" || key === "end" ? "date" : "text") as "number" | "date" | "text",
+          filterValue: (c: Row) => c[key] as string | number,
+          sort: (c: Row) => c[key] as string | number,
+          cell: (c: Row) => {
+            const value = c[key];
+            if (key === "value" || key === "savings" || key === "savingsBU" || key === "savingsLBB") return value == null ? "Not set" : fmtMoney(Number(value));
+            if (key === "actualPaymentTerm" || key === "paymentTermImprovement") return value == null ? "Not set" : `${value} days`;
+            if (key === "start" || key === "end") return value ? <>{formatShortDate(String(value))}{key === "end" && <div className="text-xs text-muted-foreground">{daysUntil(String(value))} days</div>}</> : "Not set";
+            return String(value ?? "Not set");
+          },
+        })),
       ]} />
       {previewId && (()=>{const row=rows.find(r=>r.id===previewId);return row ? <RepositoryPreview key={row.id} row={row} onClose={()=>setPreviewId(null)}/> : null;})()}
       </div>
