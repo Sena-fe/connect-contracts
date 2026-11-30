@@ -2,9 +2,9 @@ import { usePersona } from "@/components/connect/PersonaContext";
 import { rowsForPersona, supplierSharedContracts, SUPPLIER_ORG } from "@/lib/personas";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { ChevronDown, Download, Search, RotateCcw } from "lucide-react";
+import { CalendarDays, CalendarRange, ChevronDown, ChevronLeft, ChevronRight, Download, Kanban, LayoutGrid, Search, RotateCcw, Table2 } from "lucide-react";
 import { PageHeader, Pill, RiskPill } from "@/components/connect/primitives";
-import { DataTable } from "@/components/connect/DataTable";
+import { DataTable, type TableViewMode } from "@/components/connect/DataTable";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -52,6 +52,10 @@ const labels: Record<Column, string> = {
 const defaults: Column[] = ["supplier", "type", "stage", "value", "end", "risk"];
 const VIEWED_KEY = "connect-contracts:repository:last-viewed:v1";
 type Ordering = "viewed" | "changed" | "expiring" | "value" | "supplier";
+type RepositoryView = "table" | "board" | "timeline" | "calendar" | "gallery";
+type BoardGrouping = "progress" | "owner" | "supplier" | "type";
+type DateScale = "months" | "weeks";
+type DateProperty = "end" | "start";
 const CATEGORY_GROUPS: TreeSelectGroup[] = CATEGORIES.map((category) => ({
   id: category,
   label: category,
@@ -83,6 +87,11 @@ export function RepositoryWorkspace() {
   const ctx = useRequests(); const { drafts, approvals, signaturePackets, negotiations, repositoryRecords, obligations } = ctx;
   const [quick, setQuick] = useState<"All" | "Owned" | "Expired" | "Approval" | "Signature">("All"); const { persona } = usePersona();
   const [previewId, setPreviewId] = useState<string | null>(null);
+  const [repositoryView, setRepositoryView] = useState<RepositoryView>("table");
+  const [boardGrouping, setBoardGrouping] = useState<BoardGrouping>("progress");
+  const [dateScale, setDateScale] = useState<DateScale>("months");
+  const [dateProperty, setDateProperty] = useState<DateProperty>("end");
+  const [calendarCursor, setCalendarCursor] = useState(() => new Date());
   const [ordering, setOrdering] = useState<Ordering>("viewed");
   const [viewedIds, setViewedIds] = useState<string[]>(() => {
     try { const saved = localStorage.getItem(VIEWED_KEY); return saved ? JSON.parse(saved) as string[] : []; } catch { return []; }
@@ -146,6 +155,90 @@ export function RepositoryWorkspace() {
     });
   };
   type Row = (typeof rows)[number];
+  const viewModes: TableViewMode[] = [
+    { id: "table", label: "Table", icon: <Table2 /> },
+    { id: "board", label: "Board", icon: <Kanban /> },
+    { id: "timeline", label: "Timeline", icon: <CalendarRange /> },
+    { id: "calendar", label: "Calendar", icon: <CalendarDays /> },
+    { id: "gallery", label: "Gallery", icon: <LayoutGrid /> },
+  ];
+  const viewSettings = repositoryView === "board" ? <div>
+    <p className="mb-2 text-sm font-semibold">Board settings</p>
+    <label className="mb-1 block text-xs text-muted-foreground" htmlFor="board-grouping">Group cards by</label>
+    <select id="board-grouping" className="h-9 w-full rounded-sm border bg-background px-2 text-sm" value={boardGrouping} onChange={(event) => setBoardGrouping(event.target.value as BoardGrouping)}>
+      <option value="progress">Progress</option><option value="owner">Owner</option><option value="supplier">Supplier</option><option value="type">Contract type</option>
+    </select>
+  </div> : repositoryView === "timeline" || repositoryView === "calendar" ? <div className="space-y-3">
+    <p className="text-sm font-semibold">{repositoryView === "calendar" ? "Calendar settings" : "Timeline settings"}</p>
+    <label className="block text-xs text-muted-foreground" htmlFor="view-date-property">Date property</label>
+    <select id="view-date-property" className="-mt-2 h-9 w-full rounded-sm border bg-background px-2 text-sm" value={dateProperty} onChange={(event) => setDateProperty(event.target.value as DateProperty)}>
+      <option value="end">Expiring date</option><option value="start">Start date</option>
+    </select>
+    <label className="block text-xs text-muted-foreground" htmlFor="view-date-scale">Time scale</label>
+    <select id="view-date-scale" className="-mt-2 h-9 w-full rounded-sm border bg-background px-2 text-sm" value={dateScale} onChange={(event) => setDateScale(event.target.value as DateScale)}>
+      <option value="months">Months</option><option value="weeks">Weeks</option>
+    </select>
+  </div> : undefined;
+  const getDate = (row: Row) => {
+    const value = row[dateProperty];
+    return value ? new Date(`${value}T00:00:00`) : null;
+  };
+  const formatShortDate = (value: string) => value ? new Date(`${value}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "No date set";
+  const openRecord = (row: Row) => openPreview(row.id);
+  const recordCard = (row: Row) => <button key={row.id} type="button" onClick={() => openRecord(row)} className="w-full rounded-sm border bg-card p-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+    <span className="block truncate text-sm font-medium">{row.title}</span>
+    <span className="mt-1 block truncate text-xs text-muted-foreground">{row.supplier}</span>
+    <span className="mt-3 flex items-center justify-between gap-2"><Pill>{row.stage}</Pill><span className="text-xs tabular-nums text-muted-foreground">{fmtMoney(row.value)}</span></span>
+    <span className="mt-2 block text-xs text-muted-foreground">Expires {formatShortDate(row.end)}</span>
+  </button>;
+  const boardKey = (row: Row) => ({ progress: row.stage, owner: row.owner || "Unassigned", supplier: row.supplier || "Unknown supplier", type: row.type || "Other" })[boardGrouping];
+  const customBody = repositoryView === "table" ? undefined : repositoryView === "board" ? <div className="overflow-x-auto pb-2">
+    {orderedFiltered.length ? <div className="grid min-w-max auto-cols-[minmax(15rem,18rem)] grid-flow-col gap-3">
+      {[...new Set(orderedFiltered.map(boardKey))].sort((a, b) => boardGrouping === "progress" ? ["Request", "Authoring", "Negotiation", "Approval", "Signature", "Active", "Renewal", "Expired", "Terminated", "Closed"].indexOf(a) - ["Request", "Authoring", "Negotiation", "Approval", "Signature", "Active", "Renewal", "Expired", "Terminated", "Closed"].indexOf(b) : a.localeCompare(b)).map((group) => {
+        const items = orderedFiltered.filter((row) => boardKey(row) === group);
+        return <section key={group} className="min-w-0 rounded-sm bg-muted/40 p-2.5">
+          <div className="mb-2 flex items-center justify-between gap-2 px-1"><h3 className="truncate text-sm font-semibold">{group}</h3><span className="text-xs tabular-nums text-muted-foreground">{items.length}</span></div>
+          <div className="space-y-2">{items.map(recordCard)}</div>
+        </section>;
+      })}
+    </div> : <p className="rounded-sm border bg-card p-10 text-center text-sm text-muted-foreground">No contracts match this view.</p>}
+  </div> : repositoryView === "timeline" ? (() => {
+    const now = new Date(); now.setHours(0, 0, 0, 0);
+    const start = new Date(now);
+    if (dateScale === "months") start.setDate(1); else start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+    const buckets = Array.from({ length: 12 }, (_, index) => {
+      const from = new Date(start);
+      if (dateScale === "months") from.setMonth(from.getMonth() + index); else from.setDate(from.getDate() + index * 7);
+      const to = new Date(from);
+      if (dateScale === "months") to.setMonth(to.getMonth() + 1); else to.setDate(to.getDate() + 7);
+      return { from, to, label: dateScale === "months" ? from.toLocaleDateString("en-US", { month: "short", year: "numeric" }) : `${from.toLocaleDateString("en-US", { month: "short", day: "numeric" })} – ${new Date(to.getTime() - 86400000).toLocaleDateString("en-US", { month: "short", day: "numeric" })}` };
+    });
+    const groups = [
+      { label: "Earlier", items: orderedFiltered.filter((row) => { const date = getDate(row); return date && date < buckets[0]!.from; }) },
+      ...buckets.map((bucket) => ({ label: bucket.label, items: orderedFiltered.filter((row) => { const date = getDate(row); return date && date >= bucket.from && date < bucket.to; }) })),
+      { label: "Later", items: orderedFiltered.filter((row) => { const date = getDate(row); return date && date >= buckets[buckets.length - 1]!.to; }) },
+      { label: "No date", items: orderedFiltered.filter((row) => !getDate(row)) },
+    ].filter((group) => group.items.length > 0);
+    return <div className="overflow-x-auto pb-2"><div className="grid min-w-max auto-cols-[minmax(13rem,16rem)] grid-flow-col gap-3">
+      {groups.map((group) => <section key={group.label} className="min-w-0 rounded-sm border bg-card p-2.5"><h3 className="mb-2 px-1 text-sm font-semibold">{group.label}</h3><div className="space-y-2">{group.items.map(recordCard)}</div></section>)}
+      {!groups.length && <p className="rounded-sm border bg-card p-10 text-center text-sm text-muted-foreground">No contracts match this view.</p>}
+    </div></div>;
+  })() : repositoryView === "calendar" ? (() => {
+    const weekStart = (date: Date) => { const value = new Date(date); value.setDate(value.getDate() - ((value.getDay() + 6) % 7)); value.setHours(0, 0, 0, 0); return value; };
+    const firstDay = dateScale === "weeks" ? weekStart(calendarCursor) : weekStart(new Date(calendarCursor.getFullYear(), calendarCursor.getMonth(), 1));
+    const days = dateScale === "weeks" ? 7 : 42;
+    const cells = Array.from({ length: days }, (_, index) => { const date = new Date(firstDay); date.setDate(date.getDate() + index); return date; });
+    const title = dateScale === "months" ? calendarCursor.toLocaleDateString("en-US", { month: "long", year: "numeric" }) : `${cells[0]!.toLocaleDateString("en-US", { month: "short", day: "numeric" })} – ${cells[6]!.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`;
+    return <div className="overflow-x-auto rounded-sm border bg-card p-3">
+      <div className="mb-3 flex items-center justify-between gap-2"><h3 className="text-sm font-semibold">{title}</h3><div className="flex gap-1"><Button type="button" variant="outline" size="icon" aria-label="Previous period" onClick={() => setCalendarCursor((previous) => { const next = new Date(previous); if (dateScale === "months") { next.setDate(1); next.setMonth(next.getMonth() - 1); } else next.setDate(next.getDate() - 7); return next; })}><ChevronLeft className="size-4" /></Button><Button type="button" variant="outline" size="icon" aria-label="Next period" onClick={() => setCalendarCursor((previous) => { const next = new Date(previous); if (dateScale === "months") { next.setDate(1); next.setMonth(next.getMonth() + 1); } else next.setDate(next.getDate() + 7); return next; })}><ChevronRight className="size-4" /></Button></div></div>
+      <div className="grid min-w-[42rem] grid-cols-7 border-l border-t">{["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((day) => <div key={day} className="border-b border-r bg-muted/40 px-2 py-1.5 text-xs font-medium text-muted-foreground">{day}</div>)}
+        {cells.map((date) => { const isCurrentMonth = date.getMonth() === calendarCursor.getMonth(); const items = orderedFiltered.filter((row) => { const value = getDate(row); return value && value.toDateString() === date.toDateString(); }); return <div key={date.toISOString()} className={`min-h-24 border-b border-r p-1.5 ${dateScale === "months" && !isCurrentMonth ? "bg-muted/20 text-muted-foreground" : ""}`}><span className="text-xs tabular-nums">{date.getDate()}</span><div className="mt-1 space-y-1">{items.map((row) => <button key={row.id} type="button" onClick={() => openRecord(row)} className="block w-full truncate rounded-sm bg-primary/10 px-1.5 py-1 text-left text-[11px] text-foreground hover:bg-primary/20 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" title={row.title}>{row.title}</button>)}</div></div>; })}
+      </div>
+    </div>;
+  })() : <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">{orderedFiltered.length ? orderedFiltered.map((row) => <button key={row.id} type="button" onClick={() => openRecord(row)} className="rounded-sm border bg-card p-4 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+    <div className="flex items-start justify-between gap-3"><div className="min-w-0"><h3 className="truncate text-sm font-semibold">{row.title}</h3><p className="mt-1 truncate text-sm text-muted-foreground">{row.supplier}</p></div><Pill>{row.stage}</Pill></div>
+    <div className="mt-5 grid grid-cols-2 gap-x-4 gap-y-3 text-sm"><div><span className="block text-xs text-muted-foreground">Contract value</span><span className="tabular-nums">{fmtMoney(row.value)}</span></div><div><span className="block text-xs text-muted-foreground">Expires</span><span>{formatShortDate(row.end)}</span></div><div className="col-span-2"><span className="block text-xs text-muted-foreground">Owner</span><span>{row.owner || "Unassigned"}</span></div></div>
+  </button>) : <p className="rounded-sm border bg-card p-10 text-center text-sm text-muted-foreground sm:col-span-2 xl:col-span-3">No contracts match this view.</p>}</div>;
   const selected = defaults;
   function exportExcel() {
     const data = [["ID", "Title", ...selected.map((c) => labels[c])], ...filtered.map((r) => [r.id, r.title, ...selected.map((c) => r[c] ?? "")])];
@@ -187,7 +280,7 @@ export function RepositoryWorkspace() {
         </Popover>
       </div>
       <div className={previewId ? "grid min-w-0 items-start gap-3 grid-cols-[minmax(0,1fr)_minmax(320px,43%)] max-[680px]:grid-cols-1" : "min-w-0"}>
-      <DataTable tableId="repository" rows={orderedFiltered} rowKey={(c) => c.id} pageSize={15} enableHeaderFilters hideTableMeta toolbar={(columnCustomizer) => <div className="grid w-full min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(15rem,1.4fr)_auto]">
+      <DataTable tableId="repository" rows={orderedFiltered} rowKey={(c) => c.id} pageSize={15} enableHeaderFilters hideTableMeta viewModes={viewModes} activeViewMode={repositoryView} onViewModeChange={(mode) => setRepositoryView(mode as RepositoryView)} viewSettings={viewSettings} customBody={customBody} toolbar={(columnCustomizer) => <div className="grid w-full min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(15rem,1.4fr)_auto]">
         <TreeMultiSelect label="Category & subcategory" emptyLabel="All categories" groups={CATEGORY_GROUPS} value={categorySelection} onApply={setCategorySelection} />
         <TreeMultiSelect label="Zone & country" emptyLabel="All zones" groups={geographyGroups} value={zoneSelection} onApply={setZoneSelection} emptyGroupText="No countries in current contracts" />
         <div className="relative min-w-0 sm:col-span-2 xl:col-span-1">

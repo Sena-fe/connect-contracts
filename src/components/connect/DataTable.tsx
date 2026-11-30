@@ -18,6 +18,7 @@ export type Column<T> = {
   locked?: boolean;
   className?: string;
 };
+export type TableViewMode = { id: string; label: string; icon: ReactNode };
 type Layout = { order: string[]; hidden: string[]; sort?: { id: string; desc: boolean } | undefined };
 /** Session cache plus local preference persistence for the user's table layout. */
 const layouts = new Map<string, Layout>();
@@ -86,9 +87,10 @@ function ColumnMenu<T>({ column, rows, active, onFilter, onSort }: { column: Col
   </Popover>;
 }
 
-export function DataTable<T>({ tableId, rows, columns, rowKey, empty = 'No records match your filters.', pageSize, rowClassName, toolbar, hideTableMeta = false, enableHeaderFilters = false, onRowClick, onRowOpen, sortResetKey }: {
+export function DataTable<T>({ tableId, rows, columns, rowKey, empty = 'No records match your filters.', pageSize, rowClassName, toolbar, hideTableMeta = false, enableHeaderFilters = false, onRowClick, onRowOpen, sortResetKey, viewModes, activeViewMode, onViewModeChange, viewSettings, customBody }: {
   tableId: string; rows: T[]; columns: Column<T>[]; rowKey: (row: T) => string; empty?: string; pageSize?: number; rowClassName?: (row: T) => string; toolbar?: ReactNode | ((columnCustomizer: ReactNode) => ReactNode); hideTableMeta?: boolean;
   enableHeaderFilters?: boolean; onRowClick?: (row: T) => void; onRowOpen?: (row: T) => void; sortResetKey?: string;
+  viewModes?: TableViewMode[]; activeViewMode?: string; onViewModeChange?: (mode: string) => void; viewSettings?: ReactNode; customBody?: ReactNode;
 }) {
   const columnKey = columns.map(c => c.id).join('|');
   const [layout, setLayoutState] = useState<Layout>(() => layouts.get(tableId) ?? initial(columns));
@@ -116,6 +118,7 @@ export function DataTable<T>({ tableId, rows, columns, rowKey, empty = 'No recor
   const [drag, setDrag] = useState<string | null>(null);
   const [filters, setFilters] = useState<Record<string, ColumnFilter>>({});
   const [page, setPage] = useState(1);
+  const [viewSettingsOpen, setViewSettingsOpen] = useState(false);
   useEffect(() => { if (layout.sort) setLayout({ ...layout, sort: undefined }); }, [sortResetKey]);
   const valuesMatchCell = (actual: string | number | null | undefined, f: ColumnFilter, column: Column<T>) => {
     if (!f.op) return true;
@@ -157,14 +160,33 @@ export function DataTable<T>({ tableId, rows, columns, rowKey, empty = 'No recor
     onDragEnd: () => setDrag(null),
   });
 
-  const columnCustomizer = <Popover><PopoverTrigger asChild><Button variant="outline" size="default"><Columns3 className="size-4" />Customize columns</Button></PopoverTrigger>
-    <PopoverContent align="end" className="w-64 p-2">
+  const columnOptions = <>
       <div className="mb-1 flex items-center justify-between px-1"><span className="text-xs font-medium text-muted-foreground">Choose and reorder columns. Saved automatically.</span><Button variant="ghost" size="icon" className="size-7" aria-label="Reset columns" title="Reset columns" onClick={() => setLayout(initial(columns))}><RotateCcw className="size-3.5" /></Button></div>
-      <ul>{ordered.map(c => <li key={c.id} {...dragProps(c.id)} className={`flex cursor-grab items-center gap-2 rounded px-1 py-1.5 text-sm hover:bg-muted ${drag === c.id ? 'opacity-40' : ''}`}>
+      <ul className="max-h-56 overflow-y-auto">{ordered.map(c => <li key={c.id} {...dragProps(c.id)} className={`flex cursor-grab items-center gap-2 rounded px-1 py-1.5 text-sm hover:bg-muted ${drag === c.id ? 'opacity-40' : ''}`}>
         <GripVertical className="size-4 text-muted-foreground" />
         <label className="flex flex-1 items-center gap-2"><input type="checkbox" disabled={c.locked} checked={!layout.hidden.includes(c.id)} onChange={e => setLayout({ ...layout, hidden: e.target.checked ? layout.hidden.filter(h => h !== c.id) : [...layout.hidden, c.id] })} />{c.header || 'Actions'}</label>
       </li>)}</ul>
+  </>;
+  const columnCustomizer = viewModes?.length ? <Popover>
+    <PopoverTrigger asChild><Button variant="outline" size="default"><Columns3 className="size-4" />Customize table</Button></PopoverTrigger>
+    <PopoverContent align="end" sideOffset={6} className="w-[min(23rem,calc(100vw-2rem))] p-3">
+      <p className="mb-2 text-sm font-semibold">Layout</p>
+      <div className="grid grid-cols-3 gap-1.5">
+        {viewModes.map((mode) => <button key={mode.id} type="button" aria-pressed={activeViewMode === mode.id} onClick={() => { onViewModeChange?.(mode.id); if (mode.id !== 'table' && viewSettings) setViewSettingsOpen(true); }} className={`flex min-h-16 flex-col items-center justify-center gap-1.5 rounded-sm border px-2 py-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${activeViewMode === mode.id ? 'border-primary bg-primary/5 text-primary' : 'border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
+          <span aria-hidden className="[&>svg]:size-4">{mode.icon}</span><span>{mode.label}</span>
+        </button>)}
+      </div>
+      {viewSettings && <Popover open={viewSettingsOpen} onOpenChange={setViewSettingsOpen}>
+        <PopoverTrigger asChild><Button type="button" variant="ghost" size="sm" className="mt-2 h-8 w-full justify-between">{activeViewMode === 'board' ? 'Board settings' : activeViewMode === 'calendar' ? 'Calendar settings' : 'Timeline settings'}<ChevronRight className="size-3.5" /></Button></PopoverTrigger>
+        <PopoverContent align="end" side="right" sideOffset={8} className="w-64 p-3">{viewSettings}</PopoverContent>
+      </Popover>}
+      <div className="mt-3 border-t pt-3">
+        <p className="mb-2 text-sm font-semibold">Columns</p>
+        {columnOptions}
+      </div>
     </PopoverContent>
+  </Popover> : <Popover><PopoverTrigger asChild><Button variant="outline" size="default"><Columns3 className="size-4" />Customize columns</Button></PopoverTrigger>
+    <PopoverContent align="end" className="w-64 p-2">{columnOptions}</PopoverContent>
   </Popover>;
   const toolbarContent = typeof toolbar === 'function'
     ? toolbar(columnCustomizer)
@@ -175,7 +197,7 @@ export function DataTable<T>({ tableId, rows, columns, rowKey, empty = 'No recor
       {!hideTableMeta && <span>{sorted.length} records{layout.sort && ` · sorted by ${columns.find(c => c.id === layout.sort!.id)?.header} ${layout.sort.desc ? '↓' : '↑'}`} · drag headers to reorder</span>}
       {toolbarContent}
     </div>
-    <div className="overflow-x-auto rounded-sm border bg-card">
+    {customBody ?? <div className="overflow-x-auto rounded-sm border bg-card">
       <table className="w-full">
         <thead className="bg-muted/30"><tr>{visible.map(c => {
           const active = layout.sort?.id === c.id;
@@ -188,7 +210,7 @@ export function DataTable<T>({ tableId, rows, columns, rowKey, empty = 'No recor
         <tbody>{shown.map(r => <tr key={rowKey(r)} tabIndex={onRowClick ? 0 : undefined} onClick={onRowClick ? e => { if ((e.target as HTMLElement).closest('button,a,input,select,textarea,[role="button"]')) return; onRowClick(r); } : undefined} onKeyDown={onRowClick ? (e: KeyboardEvent<HTMLTableRowElement>) => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onRowOpen?.(r); } } : undefined} aria-label={onRowClick ? `Open ${rowKey(r)}` : undefined} className={`${rowClassName?.(r) ?? 'hover:bg-muted/40'} ${onRowClick ? 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary' : ''}`}>{visible.map(c => <td key={c.id} className={`${td} ${c.className ?? ''}`}>{c.cell(r)}</td>)}</tr>)}</tbody>
       </table>
       {!shown.length && <p className="p-10 text-center text-sm text-muted-foreground">{empty}</p>}
-    </div>
-    {pageSize && pages > 1 && <div className="mt-3 flex items-center justify-between text-sm"><span className="text-muted-foreground">Page {current} of {pages}</span><div className="flex gap-2"><Button variant="outline" size="sm" disabled={current <= 1} onClick={() => setPage(current - 1)}>Previous</Button><Button variant="outline" size="sm" disabled={current >= pages} onClick={() => setPage(current + 1)}>Next</Button></div></div>}
+    </div>}
+    {!customBody && pageSize && pages > 1 && <div className="mt-3 flex items-center justify-between text-sm"><span className="text-muted-foreground">Page {current} of {pages}</span><div className="flex gap-2"><Button variant="outline" size="sm" disabled={current <= 1} onClick={() => setPage(current - 1)}>Previous</Button><Button variant="outline" size="sm" disabled={current >= pages} onClick={() => setPage(current + 1)}>Next</Button></div></div>}
   </div>;
 }
