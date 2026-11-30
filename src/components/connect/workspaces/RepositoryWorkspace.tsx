@@ -1,7 +1,7 @@
 import { usePersona } from "@/components/connect/PersonaContext";
 import { rowsForPersona, supplierSharedContracts, SUPPLIER_ORG } from "@/lib/personas";
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Building2, CalendarDays, CalendarRange, ChevronDown, ChevronLeft, ChevronRight, Download, FileText, Kanban, LayoutGrid, Search, RotateCcw, Table2 } from "lucide-react";
 import { PageHeader, Pill } from "@/components/connect/primitives";
 import { DataTable, type TableViewMode } from "@/components/connect/DataTable";
@@ -183,6 +183,9 @@ export function RepositoryWorkspace() {
   const [dateScale, setDateScale] = useState<DateScale>("months");
   const [dateProperty, setDateProperty] = useState<DateProperty>("end");
   const [calendarCursor, setCalendarCursor] = useState(() => new Date());
+  const timelineViewportRef = useRef<HTMLDivElement>(null);
+  const timelineCurrentMonthRef = useRef<HTMLElement>(null);
+  const timelineFirstMonthRef = useRef<HTMLElement>(null);
   const [ordering, setOrdering] = useState<Ordering>("viewed");
   const [viewedIds, setViewedIds] = useState<string[]>(() => {
     try { const saved = localStorage.getItem(VIEWED_KEY); return saved ? JSON.parse(saved) as string[] : []; } catch { return []; }
@@ -285,6 +288,13 @@ export function RepositoryWorkspace() {
     const value = row[dateProperty];
     return value ? new Date(`${value}T00:00:00`) : null;
   };
+  useEffect(() => {
+    if (repositoryView === "timeline") timelineCurrentMonthRef.current?.scrollIntoView({ block: "nearest", inline: "start" });
+  }, [repositoryView]);
+  const moveTimeline = (direction: -1 | 1) => {
+    const monthWidth = timelineFirstMonthRef.current?.getBoundingClientRect().width ?? 928;
+    timelineViewportRef.current?.scrollBy({ left: direction * (monthWidth + 12), behavior: "smooth" });
+  };
   const formatShortDate = (value: string) => value ? new Date(`${value}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "No date set";
   const openRecord = (row: Row) => openPreview(row.id);
   const recordCard = (row: Row) => <button key={row.id} type="button" onClick={() => openRecord(row)} className="w-full rounded-sm border bg-card p-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -307,8 +317,10 @@ export function RepositoryWorkspace() {
       })}
     </div> : <p className="rounded-sm border bg-card p-10 text-center text-sm text-muted-foreground">No contracts match this view.</p>}
   </div> : repositoryView === "timeline" ? (() => {
-    const monthGroups = Array.from({ length: 12 }, (_, index) => {
-      const month = new Date(calendarCursor.getFullYear(), calendarCursor.getMonth() + index, 1);
+    const today = new Date();
+    const currentMonthIndex = 36;
+    const monthGroups = Array.from({ length: 73 }, (_, index) => {
+      const month = new Date(today.getFullYear(), today.getMonth() + index - currentMonthIndex, 1);
       const monthEnd = new Date(month.getFullYear(), month.getMonth() + 1, 1);
       const firstWeek = new Date(month); firstWeek.setDate(firstWeek.getDate() - ((firstWeek.getDay() + 6) % 7)); firstWeek.setHours(0, 0, 0, 0);
       const weeks: { from: Date; to: Date; rows: Row[] }[] = [];
@@ -319,16 +331,16 @@ export function RepositoryWorkspace() {
       return { month, weeks };
     });
     return <TooltipProvider><div className="space-y-3">
-      <div className="flex items-center justify-between gap-3"><p className="text-xs text-muted-foreground">Contracts are grouped by the week they start or expire. Hover a marker for its exact date.</p><div className="flex gap-1"><Button type="button" variant="outline" size="icon" aria-label="Previous 12 months" onClick={() => setCalendarCursor((previous) => new Date(previous.getFullYear(), previous.getMonth() - 12, 1))}><ChevronLeft className="size-4" /></Button><Button type="button" variant="outline" size="icon" aria-label="Next 12 months" onClick={() => setCalendarCursor((previous) => new Date(previous.getFullYear(), previous.getMonth() + 12, 1))}><ChevronRight className="size-4" /></Button></div></div>
-      <div className="space-y-3">{monthGroups.map(({ month, weeks }) => <section key={month.toISOString()} className="overflow-x-auto rounded-sm border bg-card">
-        <h3 className="sticky left-0 z-10 border-b bg-muted/40 px-3 py-2 text-sm font-semibold">{month.toLocaleDateString("en-US", { month: "long", year: "numeric" })}</h3>
-        <div className="grid min-w-[58rem]" style={{ gridTemplateColumns: `repeat(${weeks.length}, minmax(9rem, 1fr))` }}>{weeks.map((week, index) => <div key={week.from.toISOString()} className="min-h-32 border-r last:border-r-0">
+      <div className="flex items-center justify-between gap-3"><p className="text-xs text-muted-foreground">Scroll horizontally to move through months. Weeks show when each contract starts or expires.</p><div className="flex gap-1"><Button type="button" variant="outline" size="icon" aria-label="Previous month" onClick={() => moveTimeline(-1)}><ChevronLeft className="size-4" /></Button><Button type="button" variant="outline" size="icon" aria-label="Next month" onClick={() => moveTimeline(1)}><ChevronRight className="size-4" /></Button></div></div>
+      <div ref={timelineViewportRef} className="overflow-x-auto overflow-y-hidden pb-2 scroll-smooth snap-x snap-mandatory"><div className="flex w-max items-start gap-3">{monthGroups.map(({ month, weeks }, index) => <section key={month.toISOString()} ref={index === currentMonthIndex ? timelineCurrentMonthRef : index === 0 ? timelineFirstMonthRef : undefined} className="w-[min(72rem,calc(100vw-6rem))] min-w-[58rem] shrink-0 snap-start overflow-hidden rounded-sm border bg-card">
+        <h3 className="border-b bg-muted/40 px-3 py-2 text-sm font-semibold">{month.toLocaleDateString("en-US", { month: "long", year: "numeric" })}</h3>
+        <div className="grid min-w-[58rem] w-full" style={{ gridTemplateColumns: `repeat(${weeks.length}, minmax(9rem, 1fr))` }}>{weeks.map((week, index) => <div key={week.from.toISOString()} className="min-h-32 border-r last:border-r-0">
           <div className="border-b bg-muted/20 px-2 py-1.5 text-[11px] font-medium text-muted-foreground">Week {index + 1}<span className="ml-1 font-normal">{week.from.toLocaleDateString("en-US", { month: "short", day: "numeric" })}–{new Date(week.to.getTime() - 86400000).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</span></div>
           <div className="space-y-1.5 p-1.5">{week.rows.map((row) => { const date = getDate(row)!; const tone = row.workflowStatus === "Active" ? "border-l-favorable bg-favorable-soft/60" : row.workflowStatus === "Expired" ? "border-l-destructive bg-destructive/5" : "border-l-primary bg-primary-soft/50"; return <Tooltip key={row.id}><TooltipTrigger asChild><button type="button" onClick={() => openRecord(row)} className={`block w-full truncate rounded-r-sm border-l-2 px-2 py-1.5 text-left text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${tone}`}><span className="block truncate font-medium">{row.title}</span><span className="mt-0.5 block truncate text-[10px] text-muted-foreground">{row.supplier} · {fmtMoney(row.value)}</span></button></TooltipTrigger><TooltipContent side="top" className="max-w-72"><p className="font-semibold">{row.title}</p><p>{row.supplier} · {fmtMoney(row.value)}</p><p>{dateProperty === "end" ? "Expires" : "Starts"} {formatShortDate(row[dateProperty])} · {row.workflowStatus}</p></TooltipContent></Tooltip>; })}</div>
         </div>)}</div>
-      </section>)}
+      </section>)}</div></div>
       {!orderedFiltered.length && <p className="rounded-sm border bg-card p-10 text-center text-sm text-muted-foreground">No contracts match this view.</p>}</div>
-    </div></TooltipProvider>;
+    </TooltipProvider>;
   })() : repositoryView === "calendar" ? (() => {
     const weekStart = (date: Date) => { const value = new Date(date); value.setDate(value.getDate() - ((value.getDay() + 6) % 7)); value.setHours(0, 0, 0, 0); return value; };
     const firstDay = dateScale === "weeks" ? weekStart(calendarCursor) : weekStart(new Date(calendarCursor.getFullYear(), calendarCursor.getMonth(), 1));
