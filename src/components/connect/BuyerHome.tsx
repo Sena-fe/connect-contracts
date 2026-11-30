@@ -5,7 +5,25 @@ import { Button } from '@/components/ui/button';
 import { useRequests } from '@/components/connect/RequestContext';
 import { repositoryRows, consoleReport } from '@/data/contracts';
 
-type WorkItem = { id: string; title: string; supplier: string; detail: string; href: string; label: string; tone?: 'warning' | 'neutral' };
+type WorkItem = {
+  id: string; title: string; supplier: string; detail: string; href: string; label: string; tone?: 'warning' | 'neutral';
+  approvalProgress?: { status: 'In review' | 'Changes requested'; reviewers: { role: string; who: string; status: 'Pending' | 'Approved' }[] };
+};
+
+function ApprovalProgress({ status, reviewers }: NonNullable<WorkItem['approvalProgress']>) {
+  const approved = reviewers.filter(reviewer => reviewer.status === 'Approved').length;
+  const statusTone = status === 'Changes requested'
+    ? 'bg-primary-soft text-primary'
+    : 'bg-muted text-muted-foreground';
+
+  return <span className="mt-1 inline-flex flex-wrap items-center gap-2 text-[11px]" role="group" aria-label={`DAG: ${approved} of ${reviewers.length} approved · ${status}`}>
+    <span className="inline-flex items-center gap-1" aria-hidden="true">
+      {reviewers.map(reviewer => <span key={reviewer.role} title={`${reviewer.role} · ${reviewer.who} · ${reviewer.status}`} className={`size-2 rounded-full ${reviewer.status === 'Approved' ? 'bg-favorable' : 'bg-muted-foreground/40'}`} />)}
+    </span>
+    <span className="tabular-nums text-muted-foreground">{approved} of {reviewers.length} approved</span>
+    <span className={`rounded-full px-1.5 py-0.5 font-medium ${statusTone}`}>{status === 'Changes requested' ? 'Changes requested' : 'In DAG'}</span>
+  </span>;
+}
 
 function WorkSection({ title, description, icon: Icon, items, empty, href, linkLabel }: {
   title: string; description: string; icon: LucideIcon; items: WorkItem[]; empty: string; href?: string; linkLabel?: string;
@@ -19,7 +37,7 @@ function WorkSection({ title, description, icon: Icon, items, empty, href, linkL
     {items.length ? <ul className="divide-y">{items.slice(0, href ? 4 : items.length).map(item => <li key={item.id}>
       <Link to={item.href as never} className="flex min-w-0 items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <span className={`size-2 shrink-0 rounded-full ${item.tone === 'warning' ? 'bg-primary' : 'bg-muted-foreground/40'}`} aria-hidden="true" />
-        <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{item.title}</span><span className="mt-0.5 block truncate text-xs text-muted-foreground">{item.supplier} · {item.detail}</span></span>
+        <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{item.title}</span><span className="mt-0.5 block truncate text-xs text-muted-foreground">{item.supplier} · {item.detail}</span>{item.approvalProgress && <ApprovalProgress {...item.approvalProgress} />}</span>
         <span className="shrink-0 text-xs font-medium text-muted-foreground">{item.label}</span>
         <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
       </Link>
@@ -47,7 +65,7 @@ export function BuyerHome() {
     })),
     ...ctx.approvals.filter(a => ['In review', 'Changes requested'].includes(a.status)).map(a => {
       const waiting = a.reviewers.filter(r => r.status === 'Pending').map(r => r.role);
-      return { id: `dag-${a.id}`, title: a.title, supplier: a.supplier, detail: a.status === 'Changes requested' ? `DAG · ${a.events[0]?.note || 'Changes requested'}` : `DAG · waiting on ${waiting.slice(0, 2).join(', ') || 'reviewers'}${waiting.length > 2 ? ` +${waiting.length - 2}` : ''}`, href: `/approvals-signature?contractId=${encodeURIComponent(a.id)}&step=approvals`, label: a.status === 'Changes requested' ? 'Review changes' : 'Track DAG', tone: a.status === 'Changes requested' ? 'warning' as const : 'neutral' as const };
+      return { id: `dag-${a.id}`, title: a.title, supplier: a.supplier, detail: a.status === 'Changes requested' ? `DAG · ${a.events[0]?.note || 'Changes requested'}` : `DAG · waiting on ${waiting.slice(0, 2).join(', ') || 'reviewers'}${waiting.length > 2 ? ` +${waiting.length - 2}` : ''}`, href: `/approvals-signature?contractId=${encodeURIComponent(a.id)}&step=approvals`, label: a.status === 'Changes requested' ? 'Review changes' : 'Track DAG', tone: a.status === 'Changes requested' ? 'warning' as const : 'neutral' as const, approvalProgress: { status: a.status, reviewers: a.reviewers } };
     }),
   ].sort((a, b) => (a.tone === 'warning' ? 0 : 1) - (b.tone === 'warning' ? 0 : 1));
 
