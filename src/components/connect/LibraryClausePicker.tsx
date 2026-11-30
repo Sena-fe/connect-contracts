@@ -1,18 +1,19 @@
 import { useState } from 'react';
-import { BookOpen, Check, ChevronDown, Search } from 'lucide-react';
+import { BookOpen, Check, ChevronDown, Search, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import type { DraftClause, LibraryClause } from '@/data/contracts';
 
 type Position = 'Standard' | 'Fallback';
 
 /** Searchable approved clause library: pull standard or fallback wording into a draft instead of typing it. */
-export function LibraryClausePicker({ library: shared, clauses, onUse, title = 'Pull from clause library', mine = [], onPropose }: {
+export function LibraryClausePicker({ library: shared, clauses, onUse, title = 'Pull from clause library', mine = [], onPropose, onCreateNew }: {
   library: LibraryClause[];
   clauses: DraftClause[];
   onUse: (clause: LibraryClause, text: string, position: Position) => void;
   title?: string;
   mine?: LibraryClause[];
   onPropose?: (clause: LibraryClause) => void;
+  onCreateNew?: () => void;
 }) {
   const [tab, setTab] = useState<'library' | 'mine'>('library');
   const library = tab === 'mine' ? mine : shared;
@@ -23,7 +24,7 @@ export function LibraryClausePicker({ library: shared, clauses, onUse, title = '
   const families = [...new Set(library.map(c => c.family))].sort();
   const list = library.filter(c => (family === 'All categories' || c.family === family) && `${c.name} ${c.family} ${c.standard} ${c.owner}`.toLowerCase().includes(q)).slice(0, 50);
   return <section aria-label={title} className="bg-background">
-    <header className="flex items-center gap-2 border-b px-3 py-2 text-sm font-medium"><BookOpen className="size-4" />{title}<span className="ml-auto flex gap-1 text-xs font-normal">{(['library', 'mine'] as const).map(t => <button key={t} type="button" aria-pressed={tab === t} onClick={() => setTab(t)} className={`rounded-full border px-2 py-0.5 ${tab === t ? 'border-foreground bg-foreground text-background' : 'hover:bg-muted'}`}>{t === 'library' ? `Library ${shared.length}` : `My clauses ${mine.length}`}</button>)}</span></header>
+    <header className="flex flex-wrap items-center gap-2 border-b px-3 py-2 text-sm font-medium"><BookOpen className="size-4" />{title}<span className="ml-auto flex flex-wrap items-center gap-1 text-xs font-normal">{(['library', 'mine'] as const).map(t => <button key={t} type="button" aria-pressed={tab === t} onClick={() => setTab(t)} className={`rounded-full border px-2 py-0.5 ${tab === t ? 'border-foreground bg-foreground text-background' : 'hover:bg-muted'}`}>{t === 'library' ? `Library ${shared.length}` : `My clauses ${mine.length}`}</button>)}{onCreateNew && <Button type="button" size="sm" variant="outline" onClick={onCreateNew}><Plus className="size-3.5" />Create a New Clause</Button>}</span></header>
     <div className="sticky top-0 z-10 space-y-3 bg-background py-3">
       <div className="relative"><Search className="absolute left-3 top-3 size-4 text-muted-foreground" /><input aria-label="Search clause library" placeholder="Search clauses by name, topic or wording" className="h-10 w-full rounded-md border bg-background pl-9 pr-3 text-sm" value={query} onChange={e => setQuery(e.target.value)} /></div>
       <div className="flex flex-wrap gap-2" aria-label="Clause categories"><button type="button" aria-pressed={family === 'All categories'} onClick={() => setFamily('All categories')} className={`rounded-full border px-3 py-1.5 text-xs ${family === 'All categories' ? 'border-foreground bg-foreground text-background' : 'hover:bg-muted'}`}>All categories</button>{families.map(item => <button key={item} type="button" aria-pressed={family === item} onClick={() => setFamily(item)} className={`rounded-full border px-3 py-1.5 text-xs ${family === item ? 'border-foreground bg-foreground text-background' : 'hover:bg-muted'}`}>{item}</button>)}</div>

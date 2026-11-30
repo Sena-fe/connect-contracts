@@ -175,3 +175,14 @@
 .slide-kicker { font-size: 22px; line-height: 1.1; letter-spacing: 0.12em; text-transform: uppercase; }
 .slide-page { font-size: 20px; white-space: nowrap; }
 @media print { @page { size: 1920px 1080px; margin: 0; } }
+
+/* Shared contract canvas transition when entering/leaving Scope & clauses. */
+::view-transition-old(contract-preview),
+::view-transition-new(contract-preview) {
+  animation-duration: 280ms;
+  animation-timing-function: cubic-bezier(.2, .8, .2, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(contract-preview),
+  ::view-transition-new(contract-preview) { animation-duration: 1ms; }
+}

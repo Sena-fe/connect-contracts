@@ -652,7 +652,7 @@ export function saveDraftVersion(draft: AuthoringDraft, note: string): Authoring
 export function authoringErrors(draft: AuthoringDraft): string[] {
   const errors: string[] = [];
   const type = TEMPLATES.find(t => t.id === draft.templateId)?.type ?? "MSA";
-  if (!draft.title.trim() || !draft.scope.trim()) errors.push("Enter a contract title and scope.");
+  if (!draft.title.trim() || !clausePlainText(draft.scope).trim()) errors.push("Enter a contract title and scope.");
   if (!draft.supplier || !draft.entity) errors.push("Select a counterparty and buying legal entity.");
   if (!draft.category || !draft.subcategory) errors.push("Select a contract category and subcategory.");
   if (!draft.zone) errors.push("Select a zone.");

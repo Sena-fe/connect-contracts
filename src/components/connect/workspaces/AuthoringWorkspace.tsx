@@ -4,6 +4,8 @@ import { PaymentTiersEditor } from '@/components/connect/PaymentTiersEditor';
 import { usePersona } from "@/components/connect/PersonaContext";
 import { canAct, rowsForPersona } from "@/lib/personas";
 import { useEffect, useId, useRef, useState } from 'react';
+import { useNavigate } from '@tanstack/react-router';
+import { flushSync } from 'react-dom';
 import { SearchSelect } from '@/components/connect/SearchSelect';
 import { TreeMultiSelect, type TreeSelectGroup } from '@/components/connect/TreeMultiSelect';
 import { Input } from '@/components/ui/input';
@@ -24,11 +26,15 @@ import { ShieldCheck, Scale } from 'lucide-react';
 import { Sheet, SheetContent, SheetTitle, SheetDescription } from '@/components/ui/sheet';
 import { LibraryClausePicker } from '@/components/connect/LibraryClausePicker';
 import type { LibraryClause } from '@/data/contracts';
-import { CONTRACTS, CATEGORIES, SUBCATEGORIES, LEGAL_ENTITIES, SUPPLIERS, SUPPLIER_PROFILES, TEMPLATES, REQUIRED_CLAUSE_NAMES, RICH_CLAUSE_PREFIX, clausePlainText, authoringErrors, authoringFindings, draftContent, draftTemplateClauses, isCommercial, newAuthoringDraft, saveDraftVersion, sendAuthoringDraft, sendDraftToLegal, validateDraftByLegal, isLegalValidated, suggestedPaymentDays, CURRENCIES, simulateAI, fmtMoney, type AuthoringDraft, type DraftClause } from '@/data/contracts';
+import { CONTRACTS, CATEGORIES, SUBCATEGORIES, LEGAL_ENTITIES, SUPPLIERS, SUPPLIER_PROFILES, TEMPLATES, REQUIRED_CLAUSE_NAMES, RICH_CLAUSE_PREFIX, clausePlainText, authoringErrors, authoringFindings, draftContent, draftTemplateClauses, isCommercial, newAuthoringDraft, saveDraftVersion, sendAuthoringDraft, sendDraftToLegal, validateDraftByLegal, isLegalValidated, suggestedPaymentDays, CURRENCIES, simulateAI, fmtMoney, type ApprovalRecord, type AuthoringDraft, type DraftClause } from '@/data/contracts';
 import { useRequests } from '@/components/connect/RequestContext';
 import { returnDraftToProcurement } from '@/lib/legal-review';
 
 const field = 'mt-1 w-full rounded-md border bg-background px-3 py-2 text-sm outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/30';
+
+function ClauseInsertion({ onClick, affordance = 'Add clause' }: { onClick: () => void; affordance?: string }) {
+  return <div className="group/add relative z-10 -my-1 flex h-3 items-center justify-center"><div className="absolute inset-x-0 top-1/2 border-t border-primary/50 opacity-0 transition-opacity group-hover/add:opacity-100 group-focus-within/add:opacity-100"/><button type="button" onClick={onClick} className="relative inline-flex translate-y-1 items-center gap-1 rounded-full border border-primary/40 bg-background px-3 py-1 font-sans text-[11px] font-medium text-primary opacity-0 shadow-sm transition-all hover:bg-primary-soft focus-visible:translate-y-0 focus-visible:opacity-100 group-hover/add:translate-y-0 group-hover/add:opacity-100"><Plus className="size-3"/>{affordance}</button></div>;
+}
 const STEPS = [
   { id: 'type', title: 'Contract setup', hint: 'Set the agreement type, parties, classification and dates.' },
   { id: 'terms', title: 'Commercial terms', hint: 'Value, dates and law.' },
@@ -79,12 +85,12 @@ const clauseHtml = (text: string) => text.startsWith(RICH_CLAUSE_PREFIX)
   : escapeHtml(text).replace(/\n/g, '<br>');
 const storeRichClause = (html: string) => `${RICH_CLAUSE_PREFIX}${safeRichHtml(html)}`;
 
-function InlineClauseEditor({ clause, onChange, onClose }: { clause: DraftClause; onChange: (text: string) => void; onClose: () => void }) {
+function InlineClauseEditor({ title, value, onChange, onClose }: { title: string; value: string; onChange: (text: string) => void; onClose: () => void }) {
   const editorRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const editor = editorRef.current;
     if (!editor) return;
-    editor.innerHTML = clauseHtml(clause.text);
+    editor.innerHTML = clauseHtml(value);
     editor.focus();
     const range = document.createRange();
     range.selectNodeContents(editor);
@@ -110,14 +116,15 @@ function InlineClauseEditor({ clause, onChange, onClose }: { clause: DraftClause
       <Button type="button" size="icon-sm" variant="ghost" aria-label="Numbered list" title="Numbered list" onMouseDown={event => event.preventDefault()} onClick={() => format('insertOrderedList')}><ListOrdered /></Button>
       <span className="ml-auto text-xs text-muted-foreground">Formatting is saved to the draft</span>
     </div>
-    <div ref={editorRef} contentEditable role="textbox" aria-label={`Edit ${clause.name}`} aria-multiline="true" suppressContentEditableWarning onInput={event => onChange(storeRichClause(event.currentTarget.innerHTML))} className="min-h-40 px-4 py-3 font-serif text-sm leading-7 outline-none empty:before:text-muted-foreground empty:before:content-['Write_this_clause…']" />
+    <div ref={editorRef} contentEditable role="textbox" aria-label={`Edit ${title}`} aria-multiline="true" suppressContentEditableWarning onInput={event => onChange(storeRichClause(event.currentTarget.innerHTML))} className="min-h-40 px-4 py-3 font-serif text-sm leading-7 outline-none empty:before:text-muted-foreground empty:before:content-['Write_this_clause…']" />
     <div className="flex justify-end border-t px-2 py-2"><Button type="button" size="sm" variant="ghost" onClick={event => { event.stopPropagation(); onClose(); }}><X />Close editor</Button></div>
   </div>;
 }
 
 export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialStep = 'type', initialClause = '' }: { requestId?: string | undefined; draftId?: string | undefined; onNegotiate?: (id: string) => void; initialStep?: StepId; initialClause?: string }) {
   const reactId = useId();
-  const { requests, drafts, saveDraft, library, saveClause } = useRequests(); const { persona } = usePersona();
+  const { requests, drafts, saveDraft, library, saveClause, saveApproval } = useRequests(); const { persona } = usePersona();
+  const navigate = useNavigate();
   const me = PERSONA_OWNER[persona] ?? persona;
   const myClauses = library.filter(c => c.owner === me && ['Personal', 'Proposed', 'Rejected', 'Approved'].includes(c.status) && c.activity.some(a => a.startsWith('Saved to my clauses')));
   const saveMine = (c: { name: string; text: string }) => { saveClause(personalClause(`CL-MY-${Date.now()}`, me, c.name, clausePlainText(c.text), draft.templateId ? (TEMPLATES.find(t => t.id === draft.templateId)?.type ?? 'MSA') : 'MSA')); toast.success(`${c.name} saved to my clauses`); };
@@ -136,24 +143,31 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
   const [setupErrors, setSetupErrors] = useState<string[]>([]);
   const [supplierProfileName, setSupplierProfileName] = useState<string | null>(null);
   const [legalNote, setLegalNote] = useState('');
+  const [supplierMessage, setSupplierMessage] = useState('');
+  const [supplierContacts, setSupplierContacts] = useState<{name:string;role:string;email:string;selected:boolean}[]>([]);
+  const [newContact, setNewContact] = useState({name:'',role:'',email:''});
+  const [legalSkipped, setLegalSkipped] = useState(false);
+  const [finished, setFinished] = useState(false);
   const [focusClause, setFocusClause] = useState('');
   const [editingClause, setEditingClause] = useState('');
-  const [commenting, setCommenting] = useState('');
-  const [comment, setComment] = useState('');
   const [note, setNote] = useState('');
   const [history, setHistory] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const [findings, setFindings] = useState<ReturnType<typeof authoringFindings> | null>(null);
   const [busy, setBusy] = useState(false);
-  const [customName, setCustomName] = useState('');
+  const [newClauseName, setNewClauseName] = useState('');
+  const [newClauseText, setNewClauseText] = useState('');
+  const [creatingNewClause, setCreatingNewClause] = useState(false);
+  const [clauseInsertAt, setClauseInsertAt] = useState<number | null>(null);
   const [clauseLibraryOpen, setClauseLibraryOpen] = useState(false);
-  const [confirm, setConfirm] = useState<'legal' | 'supplier' | 'procurement' | null>(null);
+  const [confirm, setConfirm] = useState<'legal' | 'supplier' | 'procurement' | 'skipLegal' | 'skipSupplier' | null>(null);
   const docRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (!requestId || !intake) return; const existing = drafts.find(d => d.requestId === requestId); setDraft(existing ?? newAuthoringDraft(`D-${requestId}`, intake, approvedLibrary)); }, [requestId, intake?.id]);
   useEffect(() => { if (initialClause) setFocusClause(initialClause); }, [initialClause]);
   useEffect(() => { if (!requestId && !draftId && !drafts.some(d => d.id === draft.id)) saveDraft(draft); }, [draft.id, draftId, requestId]);
   const savedDraft = drafts.find(d => d.id === draftId);
   useEffect(() => { if (savedDraft) setDraft(savedDraft); }, [draftId, savedDraft?.versions.length, savedDraft?.status]);
+  useEffect(() => { if (!draft.supplier || typeof window === 'undefined') return; const profile=SUPPLIER_PROFILES.find(s=>s.name===draft.supplier); const saved=JSON.parse(window.localStorage.getItem(`connect-contracts:supplier-contacts:${draft.supplier}`)??'[]') as {name:string;role:string;email:string}[]; const contacts=[...(profile?[{name:profile.contact,role:profile.contactRole,email:profile.email}]:[]),...saved].filter((c,i,a)=>a.findIndex(x=>x.email.toLowerCase()===c.email.toLowerCase())===i); setSupplierContacts(contacts.map(c=>({...c,selected:true}))); }, [draft.supplier]);
   useEffect(() => { if (!focusClause) return; docRef.current?.querySelector(`[data-clause="${focusClause}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, [focusClause]);
   const template = TEMPLATES.find(t => t.id === draft.templateId);
   const type = template?.type ?? 'MSA';
@@ -173,7 +187,7 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
   const stepDone: Record<StepId, boolean> = {
     type: !!draft.title.trim() && !!draft.supplier && !!draft.entity && !!draft.category && !!draft.subcategory && !!draft.zone && !!draft.start && !!draft.end && draft.end > draft.start && (!['SOW', 'Amendment'].includes(type) || !!draft.parentId),
     terms: !!draft.start && !!draft.end && draft.end > draft.start && (!commercial || Number(draft.value) >= 0),
-    clauses: !!draft.scope.trim() && draft.clauses.length > 0 && draft.clauses.every(c => clausePlainText(c.text).trim()),
+    clauses: !!clausePlainText(draft.scope).trim() && draft.clauses.length > 0 && draft.clauses.every(c => clausePlainText(c.text).trim()),
     legal: legalOk || draft.status === 'Negotiation',
     review: draft.status === 'Negotiation',
   };
@@ -239,7 +253,27 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
     if (starter.kind === 'copy') copyAgreement(starter.contractId);
     else void readAgreementFile(starter.file);
   }, []);
-  function applyFromLibrary(c: LibraryClause, text: string, position: 'Standard' | 'Fallback') { if (draft.clauses.some(d => d.id === c.id)) editClause(c.id, { text, position }); else update({ clauses: [...draft.clauses, { id: c.id, name: c.name, text, position, comments: [] }] }); setFocusClause(c.id); toast.success(`${c.name} · ${position} wording from library`); }
+  function openClauseLibraryAt(index: number) { setClauseInsertAt(index); setCreatingNewClause(false); setClauseLibraryOpen(true); }
+  function addNewClause() {
+    const name = newClauseName.trim();
+    if (!name || !clausePlainText(newClauseText).trim()) return;
+    const id = `CUSTOM-${Date.now()}`;
+    const clause: DraftClause = { id, name, text: newClauseText.trim(), position: 'Custom', comments: [] };
+    const index = Math.max(0, Math.min(clauseInsertAt ?? draft.clauses.length, draft.clauses.length));
+    update({ clauses: [...draft.clauses.slice(0, index), clause, ...draft.clauses.slice(index)] });
+    setClauseInsertAt(null); setNewClauseName(''); setNewClauseText(''); setCreatingNewClause(false); setClauseLibraryOpen(false);
+    setFocusClause(id); setEditingClause(id);
+    toast.success(`${name} added to this draft`);
+  }
+  function applyFromLibrary(c: LibraryClause, text: string, position: 'Standard' | 'Fallback') {
+    if (draft.clauses.some(d => d.id === c.id)) editClause(c.id, { text, position });
+    else {
+      const index = Math.max(0, Math.min(clauseInsertAt ?? draft.clauses.length, draft.clauses.length));
+      update({ clauses: [...draft.clauses.slice(0, index), { id: c.id, name: c.name, text, position, comments: [] }, ...draft.clauses.slice(index)] });
+    }
+    setClauseInsertAt(null); setFocusClause(c.id); if (step === 'clauses') setEditingClause(c.id);
+    toast.success(`${c.name} · ${position} wording from library`);
+  }
   function editClause(id: string, patch: Partial<DraftClause>) { update({ clauses: draft.clauses.map(c => c.id === id ? { ...c, ...patch } : c) }); }
   function move(index: number, direction: number) { const list = [...draft.clauses]; const a = list[index]; const b = list[index + direction]; if (!a || !b) return; list[index] = b; list[index + direction] = a; update({ clauses: list }); }
   function pickTemplate(id: string) { const t = TEMPLATES.find(t => t.id === id); if (t) update({ templateId: t.id, clauses: draftTemplateClauses(t.type, approvedLibrary.filter(c => c.contractTypes.includes(t.type))), value: isCommercial(t.type) ? draft.value : '0' }); }
@@ -248,16 +282,33 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
   async function sendLegal() {
     const saved = dirty ? saveDraftVersion(draft, note || 'Legal review copy') : draft;
     const sent = sendDraftToLegal(saved); saveDraft(sent); setDraft(sent); setNote(''); toast.success(`v${sent.versions.length} sent to Legal · simulated`);
-    await simulateAI(sent, 300);
+    setStep('review');
   }
-  function send() {
-    const saved = draft;
-    const sent = sendAuthoringDraft(saved); saveDraft(sent); setDraft(sent); toast.success('Sent to supplier for review · simulated'); onNegotiate?.(sent.id);
+  function addSupplierContact() {
+    if (!newContact.name.trim() || !newContact.role.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newContact.email)) return;
+    setSupplierContacts(current => [...current, {...newContact,selected:true}]);
+    setNewContact({name:'',role:'',email:''});
+  }
+  function finishDraft() {
+    const saved = dirty ? saveDraftVersion(draft, 'Ready for DAG approval') : draft;
+    const roles = ['Business owner','Procurement','Legal'];
+    const document = saved.clauses.map(c=>({id:c.id,name:c.name,text:clausePlainText(c.text),risk:null}));
+    const noteText = [legalSkipped?'Legal pre-review acknowledged; formal Legal review remains in DAG.':'',supplierMessage.trim()].filter(Boolean).join(' · ');
+    const record: ApprovalRecord = { id:saved.id,title:saved.title,supplier:saved.supplier,value:Number(saved.value)||0,entity:saved.entity,owner:saved.owner,source:'Contract',status:'In review',reason:noteText||'Contract submitted for DAG approval',version:Math.max(1,saved.versions.length),document,reviewers:roles.map(role=>({role,who:role==='Legal'?'S. Kim':saved.owner,status:'Pending',note:''})),events:[],submissions:[{version:Math.max(1,saved.versions.length),note:noteText||'Ready for DAG approval',document}],signers:[]};
+    saveDraft(saved); saveApproval(record);
+    if (typeof window !== 'undefined') {
+      const key=`connect-contracts:supplier-contacts:${saved.supplier}`;
+      const prior=JSON.parse(window.localStorage.getItem(key)??'[]') as {name:string;role:string;email:string}[];
+      const additions=supplierContacts.filter(c=>!SUPPLIER_PROFILES.find(p=>p.name===saved.supplier&&p.email.toLowerCase()===c.email.toLowerCase())).map(({name,role,email})=>({name,role,email}));
+      window.localStorage.setItem(key,JSON.stringify([...prior,...additions.filter(c=>!prior.some(p=>p.email.toLowerCase()===c.email.toLowerCase()))]));
+    }
+    setDraft(saved); setFinished(true);
+    window.setTimeout(()=>void navigate({to:'/approvals-signature',search:{contractId:saved.id,step:'approvals'}}),2200);
   }
   async function review() { setBusy(true); setFindings(await simulateAI(authoringFindings(draft))); setBusy(false); }
   function exportDocument() {
     const pricingVolumeText = draft.pricingVolume ? `\n\nPricing & volume\n${draft.pricingVolume.columns.map(column => column.label).join(' | ')}\n${draft.pricingVolume.rows.map(row => row.join(' | ')).join('\n')}` : '';
-    const text = `${draft.title}\n${draft.id} · ${template?.name}\n${draft.entity} / ${draft.supplier}\nEffective: ${draft.start} · End: ${draft.end}\nCommitted value: ${commercial ? fmtAmount(draft.value) : '0'} ${currency}\nPayment terms: ${draft.paymentTiers ? paymentTiersText(draft.paymentTiers) : `${draft.paymentDays} days`}\nLegal: ${legalOk ? `validated v${draft.legal?.version}` : 'not validated'}\nScope: ${draft.scope}\nParent agreement: ${draft.parentId || 'None'}\nGoverning law: ${draft.law}${pricingVolumeText}\n\n${draft.clauses.map((c, i) => `${i + 1}. ${c.name}\n${clausePlainText(c.text)}`).join('\n\n')}\n\nDRAFT · Fictional presentation document · Not executed`;
+    const text = `${draft.title}\n${draft.id} · ${template?.name}\n${draft.entity} / ${draft.supplier}\nEffective: ${draft.start} · End: ${draft.end}\nCommitted value: ${commercial ? fmtAmount(draft.value) : '0'} ${currency}\nPayment terms: ${draft.paymentTiers ? paymentTiersText(draft.paymentTiers) : `${draft.paymentDays} days`}\nLegal: ${legalOk ? `validated v${draft.legal?.version}` : 'not validated'}\nScope: ${clausePlainText(draft.scope)}\nParent agreement: ${draft.parentId || 'None'}\nGoverning law: ${draft.law}${pricingVolumeText}\n\n${draft.clauses.map((c, i) => `${i + 1}. ${c.name}\n${clausePlainText(c.text)}`).join('\n\n')}\n\nDRAFT · Fictional presentation document · Not executed`;
     const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' })); const a = document.createElement('a'); a.href = url; a.download = `${draft.id}-draft.txt`; a.click(); URL.revokeObjectURL(url);
   }
   const hl = (s: StepId) => (step === s ? 'rounded bg-primary-soft/70 px-1 -mx-1 transition-colors' : 'transition-colors');
@@ -275,12 +326,34 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
       setSetupErrors(issues);
       if (issues.length) toast.info('Some required details are still missing. You can continue now, but add them before sending the contract for approval.');
     }
-    setStep(STEPS[stepIndex + 1]?.id ?? 'review');
+    goToStep(STEPS[stepIndex + 1]?.id ?? 'review');
   }
 
+  function goToStep(next: StepId, clauseId?: string, editSelected = false) {
+    const apply = () => {
+      setStep(next);
+      if (next === 'clauses') {
+        const target = clauseId ?? 'scope';
+        setFocusClause(target);
+        setEditingClause(editSelected || target === 'scope' ? target : '');
+      } else {
+        setFocusClause('');
+        setEditingClause('');
+      }
+    };
+    const isCanvasTransition = next !== step && (next === 'clauses' || step === 'clauses');
+    const viewDocument = document as Document & { startViewTransition?: (callback: () => void) => unknown };
+    if (isCanvasTransition && !window.matchMedia('(prefers-reduced-motion: reduce)').matches && viewDocument.startViewTransition) {
+      viewDocument.startViewTransition(() => flushSync(apply));
+      return;
+    }
+    apply();
+  }
+
+  const canvasMode = step === 'clauses';
   return <div className="grid gap-6 lg:grid-cols-2">
     {/* LEFT · guided builder */}
-    <div className="min-w-0">
+    <div className={`min-w-0 ${canvasMode ? 'lg:col-span-2' : ''}`}>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b pb-3">
         <div className="flex items-center gap-2"><Pill tone="neutral">CW Number</Pill><span className="font-semibold tabular-nums">{draft.id}</span><Pill tone={draft.status === 'Negotiation' ? 'primary' : 'neutral'}>{draft.status === 'Negotiation' ? 'In review' : 'Draft'}</Pill><span className="text-xs text-muted-foreground">{dirty ? 'Unsaved changes' : `Saved · v${draft.versions.length}`}</span></div>
         <Button size="sm" variant="ghost" onClick={() => setHistory(true)}><History className="size-4" />History</Button>
@@ -291,13 +364,13 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
       {draft.legal?.status === 'Changes proposed' && <div className="mb-4 border-l-4 border-primary bg-primary-soft/40 p-3 text-sm"><strong>Legal returned v{draft.legal.version} to Procurement</strong><p className="mt-1 whitespace-pre-wrap">{draft.legal.note}</p></div>}
 
       <ol className="mb-5 grid grid-cols-5 gap-2" aria-label="Builder steps">
-        {STEPS.map((s, i) => <li key={s.id}><button type="button" onClick={() => setStep(s.id)} className={`w-full rounded-md border px-2 py-2 text-left transition ${step === s.id ? 'border-primary bg-primary-soft/50 shadow-sm' : 'hover:bg-muted'}`}>
+        {STEPS.map((s, i) => <li key={s.id}><button type="button" onClick={() => goToStep(s.id)} className={`w-full rounded-md border px-2 py-2 text-left transition ${step === s.id ? 'border-primary bg-primary-soft/50 shadow-sm' : 'hover:bg-muted'}`}>
           <span className={`mb-1 flex size-6 items-center justify-center rounded-full text-xs font-bold ${stepDone[s.id] ? 'bg-favorable text-primary-foreground' : step === s.id ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}>{stepDone[s.id] ? <Check className="size-3.5" /> : i + 1}</span>
           <span className="block truncate text-xs font-semibold">{s.title}</span>
         </button></li>)}
       </ol>
 
-      <section className="rounded-lg border bg-card p-5 shadow-sm">
+      <section className={`rounded-lg border bg-card p-5 shadow-sm ${canvasMode ? 'hidden' : ''}`}>
         <h2 className="text-lg font-semibold">{STEPS[stepIndex]?.title}</h2>
         <p className="mb-5 text-sm text-muted-foreground">{STEPS[stepIndex]?.hint}</p>
         {extracting && <p role="status" className="-mt-3 mb-4 text-xs text-muted-foreground">Reading document and extracting suggested details…</p>}
@@ -370,7 +443,7 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
           <section aria-labelledby="clauses-heading">
             <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
               <div><h3 id="clauses-heading" className="text-base font-semibold">Contract clauses</h3><p className="mt-1 text-sm text-muted-foreground">{draft.clauses.length} clauses · {REQUIRED_CLAUSE_NAMES[type]?.length ?? 0} required by this template</p></div>
-              <Button type="button" onClick={() => setClauseLibraryOpen(true)}><Plus className="size-4" />Add clause</Button>
+              <Button type="button" onClick={() => openClauseLibraryAt(draft.clauses.length)}><Plus className="size-4" />Add clause</Button>
             </div>
             <ol className="space-y-2">{draft.clauses.map((c, i) => {
               const required = (REQUIRED_CLAUSE_NAMES[type] ?? []).includes(c.name);
@@ -389,14 +462,13 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
                 </div>
               </li>;
             })}</ol>
-            <Button type="button" variant="outline" className="mt-3 h-12 w-full border-dashed text-sm" onClick={() => setClauseLibraryOpen(true)}><Plus className="size-4" />Add clause</Button>
+            <Button type="button" variant="outline" className="mt-3 h-12 w-full border-dashed text-sm" onClick={() => openClauseLibraryAt(draft.clauses.length)}><Plus className="size-4" />Add clause</Button>
           </section>
 
           <Sheet open={clauseLibraryOpen} onOpenChange={setClauseLibraryOpen}>
             <SheetContent side="right" className="flex w-[min(760px,calc(100vw-12px))] sm:max-w-[760px] flex-col gap-0 overflow-y-auto p-0 sm:w-[min(760px,calc(100vw-24px))]">
               <div className="border-b px-6 py-5 pr-14"><SheetTitle>Clause library</SheetTitle><SheetDescription className="mt-1">Search approved wording for {type} contracts. Add the standard language or an approved fallback.</SheetDescription></div>
-              <div className="flex-1 overflow-y-auto p-5"><LibraryClausePicker library={typeLibrary} mine={myClauses} onPropose={propose} clauses={draft.clauses} onUse={(clause, wording, position) => { applyFromLibrary(clause, wording, position); setClauseLibraryOpen(false); }} title="Approved clauses" /></div>
-              <div className="border-t p-4"><div className="flex gap-2"><Input aria-label="New contract-only clause name" placeholder="Name a clause for this contract" className="min-w-0" value={customName} onChange={e => setCustomName(e.target.value)} /><Button type="button" variant="outline" disabled={!customName.trim()} onClick={() => { const id = `CUSTOM-${Date.now()}`; update({ clauses: [...draft.clauses, { id, name: customName.trim(), text: '', position: 'Custom', comments: [] }] }); setCustomName(''); setClauseLibraryOpen(false); setFocusClause(id); }}>Create for this contract</Button></div><p className="mt-2 text-xs text-muted-foreground">This wording stays in this draft. You can suggest a clause for Legal review; only Legal can approve it for the shared library.</p></div>
+              <div className="flex-1 overflow-y-auto p-5">{creatingNewClause ? <div className="mx-auto max-w-2xl space-y-4"><div><h3 className="text-lg font-semibold">Create a New Clause</h3><p className="mt-1 text-sm text-muted-foreground">Add wording to this contract. You can save it to My clauses after drafting.</p></div><label className="block text-sm font-medium">Clause name<Input autoFocus className="mt-1" value={newClauseName} onChange={event => setNewClauseName(event.target.value)} placeholder="e.g. Service credits" /></label><label className="block text-sm font-medium">Clause text<textarea className={`${field} min-h-48 resize-y`} value={newClauseText} onChange={event => setNewClauseText(event.target.value)} placeholder="Write the clause wording…" /></label><div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={() => setCreatingNewClause(false)}>Cancel</Button><Button type="button" disabled={!newClauseName.trim() || !newClauseText.trim()} onClick={addNewClause}><Plus className="size-4" />Add to contract</Button></div></div> : <LibraryClausePicker library={typeLibrary} mine={myClauses} onPropose={propose} clauses={draft.clauses} onCreateNew={() => setCreatingNewClause(true)} onUse={(clause, wording, position) => { applyFromLibrary(clause, wording, position); setClauseLibraryOpen(false); }} title="Approved clauses" />}</div>
             </SheetContent>
           </Sheet>
         </div>}
@@ -408,7 +480,7 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
           {errors.length > 0 && <div role="alert" className="rounded-md bg-unfavorable-soft p-3 text-sm"><ul className="list-inside list-disc">{errors.map(e => <li key={e}>{e}</li>)}</ul></div>}
           {canAct(persona, 'draft.returnProcurement') && <div className="space-y-3">
             <LibraryClausePicker library={typeLibrary} clauses={draft.clauses} onUse={applyFromLibrary} title="Propose library wording" />
-            <Button variant="outline" onClick={() => setStep('clauses')}><Pencil className="size-4" />Edit clauses by hand</Button>
+            <Button variant="outline" onClick={() => goToStep('clauses')}><Pencil className="size-4" />Edit clauses by hand</Button>
             <label className="block text-sm font-medium">Note to Procurement<textarea className={field} rows={3} value={legalNote} onChange={e => setLegalNote(e.target.value)} /></label>
             <Button variant="outline" disabled={!draft.legal || draft.legal.status === 'Changes proposed' || draft.status === 'Negotiation' || !legalNote.trim()} onClick={() => setConfirm('procurement')}><Send className="size-4" />Send back to Procurement</Button>
           </div>}
@@ -417,9 +489,9 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
         </div>}
 
         {step === 'review' && <div className="space-y-4">
-          <ul className="space-y-1.5 text-sm">{STEPS.slice(0, 4).map(s => <li key={s.id} className="flex items-center gap-2">{stepDone[s.id] ? <Check className="size-4 text-favorable" /> : <X className="size-4 text-unfavorable" />}<button type="button" className="hover:underline" onClick={() => setStep(s.id)}>{s.title}</button></li>)}</ul>
+          <ul className="space-y-1.5 text-sm">{STEPS.slice(0, 4).map(s => <li key={s.id} className="flex items-center gap-2">{stepDone[s.id] ? <Check className="size-4 text-favorable" /> : <X className="size-4 text-unfavorable" />}<button type="button" className="hover:underline" onClick={() => goToStep(s.id)}>{s.title}</button></li>)}</ul>
           <Button variant="outline" className="w-full" disabled={busy} onClick={review}>{busy?<HandshakeLoader size="sm" />:<Sparkles className="size-4"/>}{busy ? 'Connect is reviewing…' : 'Review against our playbook'}</Button>
-          {findings && (findings.length === 0 ? <p className="rounded-md bg-favorable-soft p-3 text-sm">No deviations found. Legal approval stays separate.</p> : <ul className="space-y-2">{findings.map((f, i) => <li key={i} className="rounded-md border-l-4 border-primary bg-muted/50 p-3"><div className="text-sm font-semibold">{f.title}</div><p className="text-xs text-muted-foreground">{f.detail}</p>{f.clauseId && <Button size="sm" variant="link" className="h-auto p-0" onClick={() => { setStep('clauses'); setFocusClause(f.clauseId ?? ''); }}>Fix clause</Button>}</li>)}</ul>)}
+          {findings && (findings.length === 0 ? <p className="rounded-md bg-favorable-soft p-3 text-sm">No deviations found. Legal approval stays separate.</p> : <ul className="space-y-2">{findings.map((f, i) => <li key={i} className="rounded-md border-l-4 border-primary bg-muted/50 p-3"><div className="text-sm font-semibold">{f.title}</div><p className="text-xs text-muted-foreground">{f.detail}</p>{f.clauseId && <Button size="sm" variant="link" className="h-auto p-0" onClick={() => { goToStep('clauses', f.clauseId ?? '', true); }}>Fix clause</Button>}</li>)}</ul>)}
           <label className="block text-sm font-medium">Version note<input className={field} value={note} onChange={e => setNote(e.target.value)} placeholder="What changed? (optional)" /></label>
           {errors.length > 0 && <div role="alert" className="rounded-md bg-unfavorable-soft p-3 text-sm"><ul className="list-inside list-disc">{errors.map(e => <li key={e}>{e}</li>)}</ul></div>}
           <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={unavailable || draft.status === 'Negotiation'} title={draft.status === 'Negotiation' ? 'Wording is managed in Negotiate' : undefined} onClick={save}><Save className="size-4" />Save version</Button><Button variant="outline" onClick={exportDocument}><Download className="size-4" />Export</Button></div>
@@ -428,19 +500,20 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
         </div>}
 
         <div className="mt-6 flex items-center justify-between border-t pt-4">
-          <Button variant="ghost" disabled={stepIndex === 0} onClick={() => setStep(STEPS[stepIndex - 1]?.id ?? 'type')}><ChevronLeft className="size-4" />Back</Button>
+          <Button variant="ghost" disabled={stepIndex === 0} onClick={() => goToStep(STEPS[stepIndex - 1]?.id ?? 'type')}><ChevronLeft className="size-4" />Back</Button>
           {stepIndex < STEPS.length - 1 && <Button onClick={continueStep}>Next<ChevronRight className="size-4" /></Button>}
         </div>
       </section>
 
-      {hints.length > 0 && <aside className="mt-4 rounded-lg border bg-card p-4"><div className="mb-2 flex items-center gap-2 text-sm font-semibold"><Lightbulb className="size-4 text-primary" />Connect suggests</div><ul className="space-y-1 text-sm text-muted-foreground">{hints.map(h => <li key={h}>• {h}</li>)}</ul></aside>}
+      {!canvasMode && hints.length > 0 && <aside className="mt-4 rounded-lg border bg-card p-4"><div className="mb-2 flex items-center gap-2 text-sm font-semibold"><Lightbulb className="size-4 text-primary" />Connect suggests</div><ul className="space-y-1 text-sm text-muted-foreground">{hints.map(h => <li key={h}>• {h}</li>)}</ul></aside>}
     </div>
 
     {/* RIGHT · live contract */}
-    <div className="min-w-0 lg:sticky lg:top-[92px] lg:h-[calc(100vh-110px)]">
-      <div className="flex h-full flex-col overflow-hidden rounded-lg border bg-muted/40">
+    <div className={`min-w-0 ${canvasMode ? 'lg:col-span-2' : 'lg:sticky lg:top-[92px] lg:h-[calc(100vh-110px)]'}`}>
+      <div style={{ viewTransitionName: 'contract-preview' }} className={`flex flex-col overflow-hidden rounded-lg border bg-muted/40 transition-[border-radius,box-shadow] duration-200 ${canvasMode ? 'min-h-[62vh] lg:h-[calc(100vh-235px)]' : 'h-full'}`}>
         <div className="flex items-center gap-2 border-b bg-card px-4 py-2 text-xs">
-          <FileText className="size-4" /><span className="font-semibold">Live contract</span>
+          <FileText className="size-4" /><span className="font-semibold">{canvasMode ? 'Scope & clauses' : 'Live contract'}</span>
+          {canvasMode && <Button type="button" size="sm" variant="outline" className="ml-auto" onClick={() => openClauseLibraryAt(0)}><Plus className="size-4" />Add clause</Button>}
           {legalOk && <span className="ml-auto inline-flex items-center gap-1 rounded-full bg-favorable-soft px-2 py-0.5 font-medium text-favorable"><ShieldCheck className="size-3" />Legal validated</span>}
         </div>
         <div ref={docRef} className="flex-1 overflow-y-auto p-4 sm:p-6">
@@ -458,36 +531,35 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
               </table>
             </section>}
             <h2 className={`mt-6 text-sm font-bold uppercase tracking-wide ${hl('clauses')}`}>Scope</h2>
-            <p className={`mt-1 whitespace-pre-wrap ${hl('clauses')}`}>{doc.scope || <span className="text-muted-foreground">Describe the scope…</span>}</p>
+            <section data-clause="scope" className={`group relative mt-1 rounded px-3 py-2 transition-all ${canvasMode && focusClause === 'scope' ? 'bg-primary-soft/40 ring-1 ring-primary/30' : canvasMode ? 'hover:bg-muted/40' : ''}`} onClick={() => canvasMode && setFocusClause('scope')}>
+
+              {canvasMode && editingClause === 'scope' ? <InlineClauseEditor title="Scope" value={doc.scope} onChange={text => update({ scope: text })} onClose={() => setEditingClause('')} /> : <div className={`whitespace-pre-wrap ${hl('clauses')}`} dangerouslySetInnerHTML={{ __html: clauseHtml(doc.scope) || '<span class="text-muted-foreground">Describe the scope…</span>' }} />}
+              {canvasMode && editingClause !== 'scope' && <Button type="button" size="sm" variant="ghost" className="mt-1 font-sans opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100" onClick={event => { event.stopPropagation(); setFocusClause('scope'); setEditingClause('scope'); }}><Pencil className="size-3.5" />Edit scope</Button>}
+            </section>
             {doc.clauses.map((c, i) => {
               const selected = focusClause === c.id && step === 'clauses';
               const approved = approvedLibrary.find(item => item.id === c.id && item.contractTypes.includes(type));
-              return <section key={c.id} data-clause={c.id} onClick={() => { setStep('clauses'); setFocusClause(c.id); }} className={`group -mx-3 mt-4 scroll-mt-8 cursor-pointer rounded px-3 py-2 transition-all duration-300 ease-out ${selected ? 'scale-[1.003] bg-primary-soft/70 shadow-sm ring-2 ring-primary' : 'hover:bg-muted/60'}`}>
-                <div className="flex items-start gap-2">
-                  <h3 className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-sm font-bold">{i + 1}. {c.name}{c.position !== 'Standard' && <span className={`rounded px-1.5 font-sans text-[10px] font-medium ${c.position === 'Custom' ? 'bg-unfavorable-soft text-unfavorable' : 'bg-primary-soft'}`}>{c.position === 'Custom' ? 'Edited' : c.position}</span>}{c.comments.length > 0 && <MessageSquare className="size-3 text-muted-foreground" />}</h3>
-                  {selected && editingClause === c.id && <div className="flex shrink-0 items-center gap-1 font-sans">
-                    <Button type="button" size="icon-sm" variant="ghost" aria-label="Close clause editor" title="Close editor" onClick={event => { event.stopPropagation(); setEditingClause(''); setFocusClause(''); }}><X /></Button>
-                  </div>}
-                </div>
-                {editingClause === c.id
-                  ? <InlineClauseEditor clause={c} onChange={text => editClause(c.id, { text, position: 'Custom' })} onClose={() => { setEditingClause(''); setFocusClause(''); }} />
-                  : <div className="mt-1 whitespace-pre-wrap" dangerouslySetInnerHTML={{ __html: clauseHtml(c.text) || '<span class=\"text-muted-foreground\">Write this clause…</span>' }} />}
-                {selected && approved && <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-primary/15 pt-3 font-sans" onClick={event => event.stopPropagation()}>
-                  <span className="mr-1 text-xs text-muted-foreground">Approved wording</span>
-                  <Button type="button" size="sm" variant={c.position === 'Standard' ? 'secondary' : 'outline'} disabled={c.position === 'Standard'} onClick={() => { setEditingClause(''); editClause(c.id, { text: approved.standard, position: 'Standard' }); }}>Standard{c.position === 'Standard' ? ' · In use' : ''}</Button>
-                  {approved.fallbacks.map((fallback, index) => {
-                    const position = 'Fallback' as const;
-                    const active = c.position === position && c.text === fallback;
-                    return <Button key={index} type="button" size="sm" variant={active ? 'secondary' : 'outline'} disabled={active} onClick={() => { setEditingClause(''); editClause(c.id, { text: fallback, position }); }}>Option {index + 1}{active ? ' · In use' : ''}</Button>;
-                  })}
-                </div>}
-                {selected && c.comments.map((text, index) => <p key={index} className="mt-2 rounded bg-background/70 p-2 font-sans text-xs"><span className="font-semibold">L. Coelho:</span> {text}</p>)}
-                {selected && (commenting === c.id ? <div className="mt-3 flex gap-2 font-sans" onClick={event => event.stopPropagation()}><Input aria-label="Clause comment" value={comment} onChange={event => setComment(event.target.value)} placeholder="Add an internal note" /><Button type="button" size="sm" disabled={!comment.trim()} onClick={() => { editClause(c.id, { comments: [...c.comments, comment.trim()] }); setCommenting(''); setComment(''); }}>Add note</Button></div> : <Button type="button" size="sm" variant="ghost" className="mt-2 font-sans" onClick={event => { event.stopPropagation(); setCommenting(c.id); setComment(''); }}><MessageSquare />Add internal note</Button>)}
-              </section>;
+              const required = (REQUIRED_CLAUSE_NAMES[type] ?? []).includes(c.name);
+              return <div key={c.id}>
+                {canvasMode && <ClauseInsertion onClick={() => openClauseLibraryAt(i)} />}
+                <section data-clause={c.id} onClick={() => { if (canvasMode) { setFocusClause(c.id); setEditingClause(c.id); } }} className={`group relative -mx-3 mt-2 scroll-mt-8 rounded px-3 py-2 transition-all duration-300 ease-out ${selected ? 'bg-primary-soft/50 shadow-sm ring-2 ring-primary/50' : canvasMode ? 'hover:bg-muted/50' : 'cursor-pointer hover:bg-muted/60'}`}>
+                  {canvasMode && <div className="absolute -left-9 top-2 flex flex-col gap-1"><Button type="button" size="icon-sm" variant="ghost" aria-label={`Move ${c.name} up`} disabled={i === 0} onClick={event => { event.stopPropagation(); move(i, -1); }}><ArrowUp /></Button><Button type="button" size="icon-sm" variant="ghost" aria-label={`Move ${c.name} down`} disabled={i === draft.clauses.length - 1} onClick={event => { event.stopPropagation(); move(i, 1); }}><ArrowDown /></Button></div>}
+                  {canvasMode && <Button type="button" size="icon-sm" variant="ghost" className="absolute -right-9 top-2" aria-label={required ? `${c.name} is required` : `Remove ${c.name}`} title={required ? 'Required by this template' : 'Remove clause'} disabled={required} onClick={event => { event.stopPropagation(); update({ clauses: draft.clauses.filter(item => item.id !== c.id) }); }}><X /></Button>}
+                  <div className="flex items-start gap-2">
+                    <h3 className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-sm font-bold">{i + 1}. {c.name}{required && canvasMode && <span className="rounded bg-primary-soft px-1.5 py-0.5 font-sans text-[10px] font-medium">Required</span>}{c.position !== 'Standard' && <span className={`rounded px-1.5 font-sans text-[10px] font-medium ${c.position === 'Custom' ? 'bg-unfavorable-soft text-unfavorable' : 'bg-primary-soft'}`}>{c.position === 'Custom' ? 'Edited' : c.position}</span>}{c.comments.length > 0 && <MessageSquare className="size-3 text-muted-foreground" />}</h3>
+                    {selected && editingClause === c.id && <Button type="button" size="icon-sm" variant="ghost" aria-label="Close clause editor" title="Close editor" onClick={event => { event.stopPropagation(); setEditingClause(''); setFocusClause(''); }}><X /></Button>}
+                  </div>
+                  {editingClause === c.id ? <InlineClauseEditor title={c.name} value={c.text} onChange={text => editClause(c.id, { text, position: 'Custom' })} onClose={() => { setEditingClause(''); setFocusClause(''); }} /> : <div className="mt-1 whitespace-pre-wrap" dangerouslySetInnerHTML={{ __html: clauseHtml(c.text) || '<span class="text-muted-foreground">Write this clause…</span>' }} />}
+                  {canvasMode && editingClause !== c.id && <Button type="button" size="sm" variant="ghost" className="mt-1 font-sans opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100" onClick={event => { event.stopPropagation(); setFocusClause(c.id); setEditingClause(c.id); }}><Pencil className="size-3.5" />Edit text</Button>}
+                  {selected && approved && <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-primary/15 pt-3 font-sans" onClick={event => event.stopPropagation()}><span className="mr-1 text-xs text-muted-foreground">Approved wording</span><Button type="button" size="sm" variant={c.position === 'Standard' ? 'secondary' : 'outline'} disabled={c.position === 'Standard'} onClick={() => { setEditingClause(''); editClause(c.id, { text: approved.standard, position: 'Standard' }); }}>Standard{c.position === 'Standard' ? ' · In use' : ''}</Button>{approved.fallbacks.map((fallback, index) => { const position = 'Fallback' as const; const active = c.position === position && c.text === fallback; return <Button key={index} type="button" size="sm" variant={active ? 'secondary' : 'outline'} disabled={active} onClick={() => { setEditingClause(''); editClause(c.id, { text: fallback, position }); }}>Option {index + 1}{active ? ' · In use' : ''}</Button>; })}</div>}
+                  {selected && c.comments.map((text, index) => <p key={index} className="mt-2 rounded bg-background/70 p-2 font-sans text-xs"><span className="font-semibold">L. Coelho:</span> {text}</p>)}
+                </section>
+              </div>;
             })}
+            {canvasMode && <Button type="button" variant="outline" className="mt-5 h-12 w-full border-dashed font-sans" onClick={() => openClauseLibraryAt(draft.clauses.length)}><Plus className="size-4" />Add clause</Button>}
             <div className="mt-10 grid grid-cols-2 gap-8 text-xs text-muted-foreground"><div className="border-t pt-2">For {doc.entity}</div><div className="border-t pt-2">For {doc.supplier}</div></div>
           </article>
-          <p className="mt-3 text-center text-[11px] text-muted-foreground">Choose the pencil in the clause list to edit its wording here · fictional demo document</p>
+          <p className="mt-3 text-center text-[11px] text-muted-foreground">{canvasMode ? 'Edit, reorder and add clauses directly in the contract.' : 'Select a clause to preview it · fictional demo document'}</p>
         </div>
       </div>
     </div>
