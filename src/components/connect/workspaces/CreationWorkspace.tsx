@@ -1,10 +1,9 @@
 import { PageHeader } from '@/components/connect/primitives';
 import { useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
-import { ArrowLeft, GitCompare, Library, PenTool } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { AuthoringWorkspace } from './AuthoringWorkspace';
-import { ClauseWorkspace } from './ClauseWorkspace';
 import { NegotiationWorkspace } from './NegotiationWorkspace';
 import { RedlineWorkspace } from './RedlineWorkspace';
 import { contractById } from '@/data/contracts';
@@ -29,13 +28,9 @@ export function CreationWorkspace({ initialStep = 'authoring', requestId, contra
     {selected && <Button className="mt-4" variant="ghost" onClick={() => setSelected(undefined)}><ArrowLeft />All negotiations</Button>}
   </>;
   return <>
-    <PageHeader className="mb-5" eyebrow="Create" title="Create contract" inline={<>
-      <div className="inline-flex rounded-full border bg-card p-1" role="tablist" aria-label="Contract creation steps">
-        {([{ id: 'authoring', label: 'Draft', icon: PenTool }, { id: 'negotiation', label: 'Negotiate', icon: GitCompare }] as const).map(s => <button type="button" role="tab" aria-selected={step === s.id} key={s.id} onClick={() => setStep(s.id)} className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-medium transition ${step === s.id ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground'}`}><s.icon className="h-4 w-4" />{s.label}</button>)}
-      </div>
-    </>} right={<Button variant="ghost" size="sm" onClick={() => setStep('clauses')}><Library className="h-4 w-4" />Clause library</Button>} />
+    <PageHeader className="mb-5" title="Create contract" />
     <div hidden={step !== 'authoring'}><AuthoringWorkspace requestId={requestId} draftId={authored?.id} onNegotiate={id => { setSelectedState(id); setStepState('negotiation'); sync('negotiation', id); }} /></div>
-    <div hidden={step !== 'clauses'}><ClauseWorkspace initialClause={clauseId} onAuthor={id => { setSelectedState(id); setStepState('authoring'); sync('authoring', id); }} /></div>
+    {step === 'clauses' && <AuthoringWorkspace requestId={requestId} draftId={authored?.id} initialStep="clauses" initialClause={clauseId} />}
     <div hidden={step !== 'negotiation'}>{authored ? <><Button className="mb-4" variant="ghost" onClick={() => setSelected(undefined)}><ArrowLeft className="h-4 w-4" />All negotiations</Button><DraftNegotiationWorkspace key={authored.id} draft={authored} onAuthor={() => setStep('authoring')} /></> : contract ? <><Button className="mb-4" variant="ghost" onClick={() => setSelected(undefined)}><ArrowLeft className="h-4 w-4" />All negotiations</Button><RedlineWorkspace key={contract.id} contract={contract} /></> : <NegotiationWorkspace onOpen={setSelected} />}</div>
   </>;
 }

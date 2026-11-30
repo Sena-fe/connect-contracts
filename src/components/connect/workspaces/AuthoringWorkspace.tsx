@@ -3,11 +3,16 @@ import { PERSONA_OWNER, personalClause, proposeClause, paymentTiersText } from '
 import { PaymentTiersEditor } from '@/components/connect/PaymentTiersEditor';
 import { usePersona } from "@/components/connect/PersonaContext";
 import { canAct, rowsForPersona } from "@/lib/personas";
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { SearchSelect } from '@/components/connect/SearchSelect';
 import { FileDrop } from '@/components/connect/FileDrop';
+import { Input } from '@/components/ui/input';
+import { Link } from '@tanstack/react-router';
+import { pdfText } from '@/lib/pdf-text';
+import { docxText } from '@/lib/docx-text';
+import { extractTerms } from '@/lib/lifecycle-gaps';
 import { toast } from 'sonner';
-import { Pencil, Plus, X, Save, Download, Sparkles, ArrowUp, ArrowDown, RotateCcw, Send, Check, ChevronLeft, ChevronRight, History, Lightbulb, FileText, MessageSquare } from 'lucide-react';
+import { Pencil, Plus, X, Save, Download, Sparkles, ArrowUp, ArrowDown, RotateCcw, Send, Check, ChevronLeft, ChevronRight, History, Lightbulb, FileText, MessageSquare, ExternalLink, Upload } from 'lucide-react';
 import { Pill } from '@/components/connect/primitives';
 import { Button } from '@/components/ui/button';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -15,13 +20,13 @@ import { ShieldCheck, Scale, Eye } from 'lucide-react';
 import { Sheet, SheetContent, SheetTitle, SheetDescription } from '@/components/ui/sheet';
 import { LibraryClausePicker } from '@/components/connect/LibraryClausePicker';
 import type { LibraryClause } from '@/data/contracts';
-import { CONTRACTS, LEGAL_ENTITIES, SUPPLIERS, TEMPLATES, authoringErrors, authoringFindings, draftContent, draftTemplateClauses, isCommercial, newAuthoringDraft, saveDraftVersion, sendAuthoringDraft, sendDraftToLegal, validateDraftByLegal, isLegalValidated, suggestedPaymentDays, CURRENCIES, simulateAI, fmtMoney, type AuthoringDraft, type DraftClause } from '@/data/contracts';
+import { CONTRACTS, CATEGORIES, SUBCATEGORIES, LEGAL_ENTITIES, SUPPLIERS, SUPPLIER_PROFILES, TEMPLATES, authoringErrors, authoringFindings, draftContent, draftTemplateClauses, isCommercial, newAuthoringDraft, saveDraftVersion, sendAuthoringDraft, sendDraftToLegal, validateDraftByLegal, isLegalValidated, suggestedPaymentDays, CURRENCIES, simulateAI, fmtMoney, type AuthoringDraft, type DraftClause } from '@/data/contracts';
 import { useRequests } from '@/components/connect/RequestContext';
 import { returnDraftToProcurement } from '@/lib/legal-review';
 
 const field = 'mt-1 w-full rounded-md border bg-background px-3 py-2 text-sm outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/30';
 const STEPS = [
-  { id: 'type', title: 'What are you buying?', hint: 'Pick a template and the parties.' },
+  { id: 'type', title: 'Contract setup', hint: 'Set the agreement type, parties, classification and dates.' },
   { id: 'terms', title: 'Commercial terms', hint: 'Value, dates and law.' },
   { id: 'clauses', title: 'Scope & clauses', hint: 'Describe the work, tune the clauses.' },
   { id: 'legal', title: 'Legal validation', hint: 'Legal checks the saved version before it leaves the company.' },
@@ -31,8 +36,15 @@ type StepId = (typeof STEPS)[number]['id'];
 const fmtAmount = (raw: string) => { if (!raw) return ''; const [i, d] = raw.split('.'); const int = (i ?? '').replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, ','); return d !== undefined ? `${int}.${d}` : int; };
 const parseAmount = (text: string) => { const clean = text.replace(/[^0-9.]/g, ''); const [i, ...rest] = clean.split('.'); return rest.length ? `${i}.${rest.join('').slice(0, 2)}` : (i ?? ''); };
 const TEMPLATE_BLURB: Record<string, string> = { MSA: 'Long-term services framework', SOW: 'Specific project under an MSA', NDA: 'Protect confidential info', DPA: 'Personal-data processing', SaaS: 'Software subscription', Supply: 'Goods & materials supply' };
+const ZONES = ['SAZ', 'NAZ', 'MAZ', 'APAC', 'AFR', 'EUR'];
+const COUNTRIES = ['Brazil', 'Germany', 'United Kingdom', 'United States'];
+const makeContractName = (supplier: string, type: string, start: string, end: string) => {
+  const years = [start.slice(0, 4), end.slice(0, 4)].filter(Boolean).join('–');
+  return [supplier || 'New supplier', type, years].filter(Boolean).join(' · ');
+};
 
-export function AuthoringWorkspace({ requestId, draftId, onNegotiate }: { requestId?: string | undefined; draftId?: string | undefined; onNegotiate?: (id: string) => void }) {
+export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialStep = 'type', initialClause = '' }: { requestId?: string | undefined; draftId?: string | undefined; onNegotiate?: (id: string) => void; initialStep?: StepId; initialClause?: string }) {
+  const reactId = useId();
   const { requests, drafts, saveDraft, library, saveClause } = useRequests(); const { persona } = usePersona();
   const me = PERSONA_OWNER[persona] ?? persona;
   const myClauses = library.filter(c => c.owner === me && ['Personal', 'Proposed', 'Rejected', 'Approved'].includes(c.status) && c.activity.some(a => a.startsWith('Saved to my clauses')));
@@ -40,8 +52,16 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate }: { reques
   const propose = (c: LibraryClause) => { saveClause(proposeClause(c, '')); toast.success(`${c.name} sent to Legal for the shared library`); };
   const approvedLibrary = library.filter(c => c.status === 'Approved');
   const intake = requests.find(r => r.id === requestId && r.status === 'In authoring');
-  const [draft, setDraft] = useState<AuthoringDraft>(() => drafts.find(d => d.id === draftId || (requestId && d.requestId === requestId)) ?? (!requestId && !draftId ? drafts[0] : undefined) ?? newAuthoringDraft(requestId ? `D-${requestId}` : 'D-1001', intake, approvedLibrary));
-  const [step, setStep] = useState<StepId>(persona === 'Legal' ? 'legal' : 'type');
+  const [draft, setDraft] = useState<AuthoringDraft>(() => {
+    const existing = drafts.find(d => d.id === draftId || (requestId && d.requestId === requestId));
+    if (existing) return existing;
+    const fresh = newAuthoringDraft(requestId ? `D-${requestId}` : `CW-${reactId.replace(/[^a-z0-9]/gi, '').toUpperCase()}`, intake, approvedLibrary);
+    return requestId ? fresh : { ...fresh, title: 'New contract', supplier: '', entity: '', value: '', start: '', end: '', scope: '', businessNeed: '', category: '', subcategory: '', zone: '', country: '', parentSupplier: '', businessUnit: '', costCenter: '', requiredSignatureDate: '', sourcingEvent: '', parentId: '' };
+  });
+  const [step, setStep] = useState<StepId>(persona === 'Legal' ? 'legal' : initialStep);
+  const [titleEdited, setTitleEdited] = useState(false);
+  const [extracting, setExtracting] = useState(false);
+  const [setupErrors, setSetupErrors] = useState<string[]>([]);
   const [legalNote, setLegalNote] = useState('');
   const [focusClause, setFocusClause] = useState('');
   const [note, setNote] = useState('');
@@ -56,6 +76,8 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate }: { reques
   const [viewVersion, setViewVersion] = useState<number | null>(null);
   const docRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (!requestId || !intake) return; const existing = drafts.find(d => d.requestId === requestId); setDraft(existing ?? newAuthoringDraft(`D-${requestId}`, intake, approvedLibrary)); }, [requestId, intake?.id]);
+  useEffect(() => { if (initialClause) setFocusClause(initialClause); }, [initialClause]);
+  useEffect(() => { if (!requestId && !draftId && !drafts.some(d => d.id === draft.id)) saveDraft(draft); }, [draft.id, draftId, requestId]);
   const savedDraft = drafts.find(d => d.id === draftId);
   useEffect(() => { if (savedDraft) setDraft(savedDraft); }, [draftId, savedDraft?.versions.length, savedDraft?.status]);
   useEffect(() => { if (!focusClause) return; docRef.current?.querySelector(`[data-clause="${focusClause}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, [focusClause]);
@@ -72,10 +94,13 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate }: { reques
   const viewed = viewVersion ? draft.versions.find(v => v.version === viewVersion) : undefined;
   const doc = viewed ? { ...draft, ...viewed.content } : draft;
   const docCurrency = doc.currency ?? 'USD';
+  const supplierProfile = SUPPLIER_PROFILES.find(s => s.name === draft.supplier);
+  const previousAgreements = CONTRACTS.filter(c => ['Active', 'Renewal', 'Expired', 'Closed', 'Terminated'].includes(c.stage));
+  const parentAgreements = CONTRACTS.filter(c => c.supplier === draft.supplier && (type === 'SOW' ? c.type === 'MSA' && ['Active', 'Renewal'].includes(c.stage) : c.stage !== 'Request' && c.stage !== 'Authoring'));
   const unavailable = !!requestId && !intake;
   const stepIndex = STEPS.findIndex(s => s.id === step);
   const stepDone: Record<StepId, boolean> = {
-    type: !!draft.title.trim() && !!draft.supplier && !!draft.entity,
+    type: !!draft.title.trim() && !!draft.supplier && !!draft.entity && !!draft.category && !!draft.subcategory && !!draft.zone && !!draft.start && !!draft.end && draft.end > draft.start && (!['SOW', 'Amendment'].includes(type) || !!draft.parentId),
     terms: !!draft.start && !!draft.end && draft.end > draft.start && (!commercial || Number(draft.value) >= 0),
     clauses: !!draft.scope.trim() && draft.clauses.length > 0 && draft.clauses.every(c => c.text.trim()),
     legal: legalOk || draft.status === 'Negotiation',
@@ -88,13 +113,60 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate }: { reques
     ...(draft.personalData ? ['Personal data involved — add Data Protection and plan a DPA.'] : []),
     ...(draft.origin === 'Supplier paper' ? ['Supplier paper — Legal will review deviations from your playbook.'] : []),
     ...(custom ? [`${custom} custom clause${custom > 1 ? 's' : ''} — these need Legal review.`] : []),
-    ...(['SOW', 'DPA'].includes(type) && !draft.parentId ? ['Link this to the parent MSA so terms flow down.'] : []),
+    ...(['SOW', 'Amendment'].includes(type) && !draft.parentId ? ['Choose the agreement this contract is based on.'] : []),
   ];
-  function update(patch: Partial<AuthoringDraft>) { setDraft(d => ({ ...d, ...patch, status: 'Draft' })); setFindings(null); setErrors([]); }
+  function update(patch: Partial<AuthoringDraft>) {
+    setDraft(d => {
+      const next = { ...d, ...patch, status: 'Draft' as const };
+      if (Object.hasOwn(patch, 'entity') && !Object.hasOwn(patch, 'country')) {
+        const country = /Brasil/i.test(next.entity) ? 'Brazil' : /Europe/i.test(next.entity) ? 'Germany' : /\(US\)/i.test(next.entity) ? 'United States' : '';
+        next.country = country;
+        next.zone = country === 'Brazil' ? 'SAZ' : country === 'United States' ? 'NAZ' : country ? 'EUR' : '';
+      }
+      if (Object.hasOwn(patch, 'category') && !Object.hasOwn(patch, 'subcategory')) next.subcategory = '';
+      if (!titleEdited && !Object.hasOwn(patch, 'title') && ['supplier', 'templateId', 'start', 'end'].some(key => Object.hasOwn(patch, key))) {
+        next.title = makeContractName(next.supplier, TEMPLATES.find(t => t.id === next.templateId)?.type ?? 'MSA', next.start, next.end);
+      }
+      return next;
+    });
+    setFindings(null); setErrors([]);
+  }
+  function copyAgreement(id: string) {
+    const source = CONTRACTS.find(c => c.id === id); if (!source) return;
+    const template = TEMPLATES.find(t => t.type === source.type) ?? TEMPLATES[0];
+    const country = /Brazil/i.test(source.legalEntity) ? 'Brazil' : /Germany|Europe/i.test(source.legalEntity) ? 'Germany' : /United Kingdom|UK/i.test(source.legalEntity) ? 'United Kingdom' : /US|United States/i.test(source.legalEntity) ? 'United States' : '';
+    const zone = country === 'Brazil' ? 'SAZ' : country === 'United States' ? 'NAZ' : country ? 'EUR' : '';
+    const title = makeContractName(source.supplier, source.type, source.start, source.end);
+    setTitleEdited(false);
+    update({ templateId: template?.id ?? 'T-MSA', supplier: source.supplier, entity: source.legalEntity, parentId: source.parentId ?? '', title, value: String(source.value), currency: source.currency, start: source.start, end: source.end, law: source.law, category: source.category, subcategory: source.subcategory, country, zone, businessUnit: source.businessUnit, costCenter: source.costCenter, sourcingEvent: source.sourcingEvent, clauses: draftTemplateClauses(source.type, approvedLibrary), sourceName: '', origin: 'Buyer template' });
+    setSetupErrors([]);
+    toast.success('Agreement details copied. Review them before continuing.');
+  }
+  async function readAgreementFile(file: File) {
+    setExtracting(true);
+    try {
+      const body = /\.pdf$/i.test(file.name) || file.type === 'application/pdf' ? await pdfText(file) : /\.docx$/i.test(file.name) ? await docxText(file) : await file.text();
+      if (!body.trim()) { toast.error('No readable text was found. Enter the details manually.'); return; }
+      const terms = extractTerms(file.name, body);
+      const template = TEMPLATES.find(t => t.type.toLowerCase() === terms.type.toLowerCase());
+      const supplier = SUPPLIERS.find(name => name.toLowerCase() === terms.supplier.toLowerCase()) ?? '';
+      setDraft(current => {
+        const next = { ...current, sourceName: file.name, supplier: supplier || current.supplier, templateId: template?.id ?? current.templateId, value: terms.value || current.value, start: terms.start || current.start, end: terms.end || current.end, law: terms.law || current.law, paymentDays: terms.paymentDays || current.paymentDays, clauses: template ? draftTemplateClauses(template.type, approvedLibrary) : current.clauses, status: 'Draft' as const };
+        next.title = titleEdited && terms.title ? terms.title : makeContractName(next.supplier, TEMPLATES.find(t => t.id === next.templateId)?.type ?? 'MSA', next.start, next.end);
+        return next;
+      });
+      setTitleEdited(false);
+      setSetupErrors([]);
+      setErrors([]);
+      toast.success('Suggested details were extracted. Review each field before continuing.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'The file could not be read. Enter the details manually.');
+    } finally { setExtracting(false); }
+  }
   function applyFromLibrary(c: LibraryClause, text: string, position: 'Standard' | 'Fallback') { if (draft.clauses.some(d => d.id === c.id)) editClause(c.id, { text, position }); else update({ clauses: [...draft.clauses, { id: c.id, name: c.name, text, position, comments: [] }] }); setFocusClause(c.id); toast.success(`${c.name} · ${position} wording from library`); }
   function editClause(id: string, patch: Partial<DraftClause>) { update({ clauses: draft.clauses.map(c => c.id === id ? { ...c, ...patch } : c) }); }
   function move(index: number, direction: number) { const list = [...draft.clauses]; const a = list[index]; const b = list[index + direction]; if (!a || !b) return; list[index] = b; list[index + direction] = a; update({ clauses: list }); }
-  function pickTemplate(id: string) { const t = TEMPLATES.find(t => t.id === id); if (t) update({ templateId: t.id, clauses: draftTemplateClauses(t.type, approvedLibrary.filter(c => c.contractTypes.includes(t.type))), value: isCommercial(t.type) ? draft.value : '0', title: draft.title.startsWith('New ') ? `New ${t.name.toLowerCase()}` : draft.title }); }
+  function pickTemplate(id: string) { const t = TEMPLATES.find(t => t.id === id); if (t) update({ templateId: t.id, clauses: draftTemplateClauses(t.type, approvedLibrary.filter(c => c.contractTypes.includes(t.type))), value: isCommercial(t.type) ? draft.value : '0' }); }
   function save() { const saved = saveDraftVersion(draft, note); saveDraft(saved); setDraft(saved); setNote(''); toast.success(`Draft v${saved.versions.length} saved`); return saved; }
   function ask(kind: 'legal' | 'supplier') { const issues = authoringErrors(draft); setErrors(issues); if (issues.length || unavailable) return; setConfirm(kind); }
   async function sendLegal() {
@@ -112,21 +184,33 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate }: { reques
     const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' })); const a = document.createElement('a'); a.href = url; a.download = `${draft.id}-draft.txt`; a.click(); URL.revokeObjectURL(url);
   }
   const hl = (s: StepId) => (step === s ? 'rounded bg-primary-soft/70 px-1 -mx-1 transition-colors' : 'transition-colors');
+  function continueStep() {
+    if (step === 'type') {
+      const issues = [
+        ...(!draft.supplier ? ['Select a supplier.'] : []),
+        ...(!draft.entity ? ['Select your legal entity.'] : []),
+        ...(!draft.category ? ['Select a category.'] : []),
+        ...(!draft.subcategory ? ['Select a subcategory.'] : []),
+        ...(!draft.zone ? ['Select a zone.'] : []),
+        ...(!draft.start || !draft.end || draft.end <= draft.start ? ['Enter an end date later than the effective date.'] : []),
+        ...(['SOW', 'Amendment'].includes(type) && !draft.parentId ? ['Select the required parent agreement.'] : []),
+      ];
+      setSetupErrors(issues);
+      if (issues.length) return;
+    }
+    setStep(STEPS[stepIndex + 1]?.id ?? 'review');
+  }
 
   return <div className="grid gap-6 lg:grid-cols-2">
     {/* LEFT · guided builder */}
     <div className="min-w-0">
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        <div role="tablist" aria-label="Open drafts" className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
-          {[...drafts.filter(d => !requestId || d.requestId === requestId).filter(d => d.id !== draft.id), draft].sort((x, y) => x.id.localeCompare(y.id)).map(d => { const active = d.id === draft.id; return <button key={d.id} type="button" role="tab" aria-selected={active} title={`${d.title} · ${d.status}`} onClick={() => { if (active) return; saveDraft(draft); setDraft(drafts.find(x => x.id === d.id) ?? d); setStep('type'); setFindings(null); setErrors([]); setViewVersion(null); }} className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition ${active ? 'border-primary bg-primary-soft font-medium' : 'bg-card text-muted-foreground hover:bg-muted'}`}><span className="max-w-[140px] truncate">{d.title || 'Untitled draft'}</span><span className="opacity-70">v{d.versions.length}</span></button>; })}
-        </div>
-        <Button size="sm" variant="outline" onClick={() => { saveDraft(draft); const n = newAuthoringDraft(`D-${Date.now()}`, intake, approvedLibrary); saveDraft(n); setDraft(n); setStep('type'); setErrors([]); setFindings(null); setViewVersion(null); toast.success('New draft started'); }}><Plus className="size-4" />New draft</Button>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b pb-3">
+        <div className="flex items-center gap-2"><Pill tone="neutral">CW Number</Pill><span className="font-semibold tabular-nums">{draft.id}</span><span className="text-xs text-muted-foreground">{dirty ? 'Unsaved changes' : `Saved · v${draft.versions.length}`}</span></div>
         <Button size="sm" variant="ghost" onClick={() => setHistory(true)}><History className="size-4" />History</Button>
-        <span className="text-xs text-muted-foreground">{dirty ? 'Unsaved changes' : 'All changes saved'}</span>
       </div>
       {intake && <div className="mb-4 rounded-md border-l-4 border-primary bg-primary-soft/40 p-3 text-sm"><b>From request {intake.id}</b> · {intake.supplier} · needed by {intake.neededBy}<p className="text-xs text-muted-foreground">{intake.purpose}</p></div>}
       {unavailable && <div className="mb-4 rounded-md bg-unfavorable-soft p-3 text-sm">This request must finish intake review before drafting.</div>}
-      <div className="mb-4 flex flex-wrap items-center gap-2 border-y py-3 text-sm" aria-label="Contract handoff"><span className="font-semibold">{draft.status === 'Negotiation' ? 'In negotiation · wording is managed in Negotiate' : legalPending ? 'With Legal' : legalOk ? 'Returned to Buyer · Legal validated' : 'With Buyer'}</span><span className="text-muted-foreground">Buyer → Legal → Buyer → Supplier</span>{draft.status === 'Negotiation' && <Button size="sm" variant="outline" onClick={()=>onNegotiate?.(draft.id)}>Open Negotiate</Button>}</div>
+      {draft.status === 'Negotiation' && <div className="mb-4 flex items-center justify-between border-y py-3 text-sm"><span className="font-medium">Supplier review in progress</span><Button size="sm" variant="outline" onClick={()=>onNegotiate?.(draft.id)}>Open review</Button></div>}
       {draft.legal?.status === 'Changes proposed' && <div className="mb-4 border-l-4 border-primary bg-primary-soft/40 p-3 text-sm"><strong>Legal returned v{draft.legal.version} to Procurement</strong><p className="mt-1 whitespace-pre-wrap">{draft.legal.note}</p></div>}
 
       <ol className="mb-5 grid grid-cols-5 gap-2" aria-label="Builder steps">
@@ -140,16 +224,68 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate }: { reques
         <h2 className="text-lg font-semibold">{STEPS[stepIndex]?.title}</h2>
         <p className="mb-5 text-sm text-muted-foreground">{STEPS[stepIndex]?.hint}</p>
 
-        {step === 'type' && <div className="space-y-5">
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{TEMPLATES.map(t => <button key={t.id} type="button" onClick={() => pickTemplate(t.id)} aria-pressed={draft.templateId === t.id} className={`rounded-md border p-3 text-left transition ${draft.templateId === t.id ? 'border-primary bg-primary-soft/50 ring-2 ring-primary/30' : 'hover:border-foreground/30 hover:bg-muted'}`}><span className="block text-sm font-semibold">{t.type}</span><span className="block text-xs text-muted-foreground">{TEMPLATE_BLURB[t.type] ?? t.name}</span></button>)}</div>
-          <label className="block text-sm font-medium">Contract title<input className={field} value={draft.title} onChange={e => update({ title: e.target.value })} /></label>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="text-sm font-medium">Supplier<SearchSelect ariaLabel="Draft counterparty" placeholder="Search suppliers…" className={field} value={draft.supplier} options={SUPPLIERS} onChange={v => update({ supplier: v, parentId: '' })} /></div>
-            <div className="text-sm font-medium">Our legal entity<SearchSelect ariaLabel="Draft legal entity" placeholder="Search legal entities…" className={field} value={draft.entity} options={LEGAL_ENTITIES} onChange={v => update({ entity: v })} /></div>
-          </div>
-          <div className="flex flex-wrap gap-2 text-sm">{(['Buyer template', 'Supplier paper'] as const).map(o => <button key={o} type="button" onClick={() => update({ origin: o })} className={`rounded-full border px-3 py-1 ${draft.origin === o ? 'border-foreground bg-foreground text-background' : 'hover:bg-muted'}`}>{o === 'Buyer template' ? 'Our paper' : 'Supplier paper'}</button>)}</div>
-          {draft.origin === 'Supplier paper' && <FileDrop fileName={draft.sourceName} onFile={n => update({ sourceName: n })} />}
-          <div className="block text-sm font-medium">Parent agreement<SearchSelect ariaLabel="Parent agreement" placeholder="Search agreements…" className={field} value={draft.parentId} emptyLabel={['SOW', 'DPA'].includes(type) ? 'Select related MSA' : 'None'} options={[{ value: '', label: 'None' }, ...CONTRACTS.filter(c => c.supplier === draft.supplier && c.type === 'MSA' && ['Active', 'Renewal'].includes(c.stage)).map(c => ({ value: c.id, label: `${c.id} · ${c.title}` }))]} onChange={v => update({ parentId: v })} /></div>
+        {step === 'type' && <div className="space-y-7">
+          <section>
+            <h3 className="text-sm font-semibold">Start from an existing agreement</h3>
+            <p className="mt-1 text-xs text-muted-foreground">Copy its commercial details, then review and adapt them for this draft.</p>
+            <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+              <SearchSelect ariaLabel="Previous agreement to copy" placeholder="Search agreements…" className="w-full" value="" emptyLabel="Choose an agreement to copy" options={previousAgreements.map(c => ({ value: c.id, label: `${c.id} · ${c.title} · ${c.supplier}` }))} onChange={copyAgreement} />
+              <span className="flex items-center gap-2 text-xs text-muted-foreground"><span className="hidden h-px w-4 bg-border sm:block" />or upload a document</span>
+            </div>
+            <div className="mt-3">
+              <FileDrop fileName={draft.sourceName} label="Agreement document" accept=".pdf,.docx,.txt" onFile={name => update({ sourceName: name })} onSelect={readAgreementFile} />
+              {extracting && <p role="status" className="mt-2 text-xs text-muted-foreground">Reading the document…</p>}
+              {draft.sourceName && !extracting && <p className="mt-2 flex items-start gap-2 rounded-md bg-primary-soft/50 p-2 text-xs text-foreground"><Upload className="mt-0.5 size-3.5 shrink-0" />Extracted values are suggestions. Check every field against the source document before continuing.</p>}
+            </div>
+          </section>
+
+          <section className="border-t pt-6">
+            <h3 className="text-sm font-semibold">Agreement details</h3>
+            <p className="mt-1 text-xs text-muted-foreground">Choose the legal structure and the parties involved.</p>
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">{TEMPLATES.map(t => <button key={t.id} type="button" onClick={() => pickTemplate(t.id)} aria-pressed={draft.templateId === t.id} className={`min-h-16 rounded-md border p-3 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${draft.templateId === t.id ? 'border-primary bg-primary-soft/50' : 'hover:border-foreground/30 hover:bg-muted'}`}><span className="block text-sm font-semibold">{t.type}</span><span className="mt-0.5 block text-xs text-muted-foreground">{TEMPLATE_BLURB[t.type] ?? t.name}</span></button>)}</div>
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <div className="text-sm font-medium">Supplier <span className="text-unfavorable">*</span><SearchSelect ariaLabel="Supplier" placeholder="Search suppliers…" className={field} value={draft.supplier} options={SUPPLIERS} onChange={v => update({ supplier: v, parentId: '' })} /></div>
+              <label className="block text-sm font-medium">Parent supplier<input className={field} value={draft.parentSupplier ?? ''} onChange={e => update({ parentSupplier: e.target.value })} placeholder="Supplier group, if applicable" /></label>
+              <div className="text-sm font-medium">Our legal entity <span className="text-unfavorable">*</span><SearchSelect ariaLabel="Our legal entity" placeholder="Search legal entities…" className={field} value={draft.entity} options={LEGAL_ENTITIES} onChange={v => update({ entity: v })} /></div>
+              <div className="text-sm font-medium">Supplier profile<div className="mt-1">{supplierProfile ? <Button asChild type="button" variant="outline" size="sm"><Link to="/suppliers/$id" params={{ id: supplierProfile.id }} target="_blank" rel="noreferrer">Open supplier profile<ExternalLink className="size-3.5" /></Link></Button> : <span className="text-xs font-normal text-muted-foreground">Select a supplier to view its profile.</span>}</div></div>
+            </div>
+          </section>
+
+          <section className="border-t pt-6">
+            <h3 className="text-sm font-semibold">Classification & ownership</h3>
+            <div className="mt-3 grid gap-4 sm:grid-cols-2">
+              <div className="text-sm font-medium">Category <span className="text-unfavorable">*</span><SearchSelect ariaLabel="Contract category" placeholder="Search categories…" className={field} value={draft.category ?? ''} options={CATEGORIES} onChange={v => update({ category: v })} /></div>
+              <div className="text-sm font-medium">Subcategory <span className="text-unfavorable">*</span><SearchSelect ariaLabel="Contract subcategory" placeholder="Search subcategories…" className={field} value={draft.subcategory ?? ''} options={SUBCATEGORIES[draft.category ?? ''] ?? []} onChange={v => update({ subcategory: v })} /></div>
+              <div className="text-sm font-medium">Zone <span className="text-unfavorable">*</span><SearchSelect ariaLabel="Zone" placeholder="Select a zone…" className={field} value={draft.zone ?? ''} options={ZONES} onChange={v => update({ zone: v })} /></div>
+              <div className="text-sm font-medium">Country <span className="text-xs font-normal text-muted-foreground">Optional</span><SearchSelect ariaLabel="Country" placeholder="Select a country…" className={field} value={draft.country ?? ''} options={COUNTRIES} onChange={v => update({ country: v })} /></div>
+              <div className="text-sm font-medium">Business unit<SearchSelect ariaLabel="Business unit" placeholder="Search business units…" className={field} value={draft.businessUnit ?? ''} options={[...new Set(CONTRACTS.map(c => c.businessUnit).filter(Boolean))]} onChange={v => update({ businessUnit: v })} /></div>
+              <div className="text-sm font-medium">Cost center<SearchSelect ariaLabel="Cost center" placeholder="Search cost centers…" className={field} value={draft.costCenter ?? ''} options={[...new Set(CONTRACTS.map(c => c.costCenter).filter(Boolean))]} onChange={v => update({ costCenter: v })} /></div>
+            </div>
+          </section>
+
+          <section className="border-t pt-6">
+            <h3 className="text-sm font-semibold">Agreement period & references</h3>
+            <div className="mt-3 grid gap-4 sm:grid-cols-2">
+              <label className="text-sm font-medium">Effective date <span className="text-unfavorable">*</span><input type="date" className={field} value={draft.start} onChange={e => update({ start: e.target.value })} /></label>
+              <label className="text-sm font-medium">End date <span className="text-unfavorable">*</span><input type="date" className={field} value={draft.end} onChange={e => update({ end: e.target.value })} /></label>
+              <label className="text-sm font-medium">Required signature date <span className="text-xs font-normal text-muted-foreground">Optional</span><input type="date" className={field} value={draft.requiredSignatureDate ?? ''} onChange={e => update({ requiredSignatureDate: e.target.value })} /></label>
+              <label className="text-sm font-medium">Source event reference <span className="text-xs font-normal text-muted-foreground">Optional</span><Input className="mt-1" value={draft.sourcingEvent ?? ''} onChange={e => update({ sourcingEvent: e.target.value })} placeholder="e.g. sourcing event ID" /></label>
+              <div className="text-sm font-medium sm:col-span-2">Parent agreement{['SOW', 'Amendment'].includes(type) ? <span className="text-unfavorable"> *</span> : <span className="text-xs font-normal text-muted-foreground"> · Optional</span>}<SearchSelect ariaLabel="Parent agreement" placeholder="Search agreements…" className={field} value={draft.parentId} emptyLabel="No parent agreement" options={[{ value: '', label: 'None' }, ...parentAgreements.map(c => ({ value: c.id, label: `${c.id} · ${c.title}` }))]} onChange={v => update({ parentId: v })} /></div>
+            </div>
+          </section>
+
+          <section className="border-t pt-6">
+            <div className="flex flex-wrap items-baseline justify-between gap-2"><h3 className="text-sm font-semibold">Document source</h3><span className="text-xs text-muted-foreground">Choose whose paper the draft uses.</span></div>
+            <div className="mt-3 flex flex-wrap gap-2 text-sm">{(['Buyer template', 'Supplier paper'] as const).map(o => <button key={o} type="button" aria-pressed={draft.origin === o} onClick={() => update({ origin: o })} className={`rounded-md border px-3 py-2 ${draft.origin === o ? 'border-foreground bg-foreground text-background' : 'hover:bg-muted'}`}>{o === 'Buyer template' ? 'Our paper' : 'Supplier paper'}</button>)}</div>
+            <label className="mt-4 block text-sm font-medium">Business need <span className="text-xs font-normal text-muted-foreground">Optional</span><textarea className={`${field} min-h-20 resize-y`} value={draft.businessNeed ?? ''} onChange={e => update({ businessNeed: e.target.value })} placeholder="Why does the business need this agreement?" /></label>
+          </section>
+
+          <section className="border-t pt-6">
+            <h3 className="text-sm font-semibold">Contract name</h3>
+            <p className="mt-1 text-xs text-muted-foreground">Generated from supplier, type and agreement dates. You can change it at any time.</p>
+            <div className="mt-3 flex gap-2"><Input aria-label="Contract name" className="min-w-0" value={draft.title} onChange={e => { setTitleEdited(true); update({ title: e.target.value }); }} /><Button type="button" variant="outline" size="icon" aria-label="Regenerate contract name" title="Regenerate contract name" onClick={() => { setTitleEdited(false); update({ title: makeContractName(draft.supplier, type, draft.start, draft.end) }); }}><RotateCcw className="size-4" /></Button></div>
+          </section>
+          {setupErrors.length > 0 && <div role="alert" className="rounded-md border border-unfavorable/30 bg-unfavorable-soft p-3 text-sm"><p className="font-medium">Complete the required contract details</p><ul className="mt-1 list-inside list-disc">{setupErrors.map(e => <li key={e}>{e}</li>)}</ul></div>}
         </div>}
 
         {step === 'terms' && <div className="space-y-5">
@@ -158,11 +294,6 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate }: { reques
             <div className="text-sm font-medium">Payment terms<div className="relative mt-1"><input inputMode="numeric" aria-label="Payment terms in days" className={`${field} !mt-0 pr-12`} value={draft.paymentDays} onChange={e => update({ paymentDays: e.target.value.replace(/[^0-9]/g, '') })} placeholder="Days" /><span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">days</span></div>{draft.paymentDays !== String(pay.days) ? <button type="button" onClick={() => update({ paymentDays: String(pay.days) })} className="mt-1 inline-flex items-center gap-1 rounded-full bg-primary-soft px-2 py-0.5 text-xs font-normal hover:underline"><Lightbulb className="size-3" />Suggested for {pay.category}: {pay.days} days</button> : <span className="mt-1 block text-xs font-normal text-favorable">Matches {pay.category} suggestion</span>}</div>
           </div> : <p className="rounded-md bg-muted p-3 text-sm">A {type} has no committed value — just dates and law.</p>}
           {commercial && <PaymentTiersEditor value={draft.paymentTiers} onChange={v => update({ paymentTiers: v })} />}
-          <div className="grid gap-4 sm:grid-cols-2">
-            <label className="text-sm font-medium">Effective date<input type="date" className={field} value={draft.start} onChange={e => update({ start: e.target.value })} /></label>
-            <label className="text-sm font-medium">End date<input type="date" className={field} value={draft.end} onChange={e => update({ end: e.target.value })} /></label>
-          </div>
-          <div className="flex flex-wrap gap-1">{[12, 24, 36].map(m => <Button key={m} size="sm" variant="outline" disabled={!draft.start} onClick={() => { const d = new Date(draft.start); d.setMonth(d.getMonth() + m); d.setDate(d.getDate() - 1); update({ end: d.toISOString().slice(0, 10) }); }}>{m} months</Button>)}</div>
           <div className="text-sm font-medium">Governing law<div className="mt-1 flex flex-wrap gap-1">{['England and Wales', 'New York', 'Illinois'].map(law => <button key={law} type="button" onClick={() => update({ law, clauses: draft.clauses.map(c => c.name === 'Governing Law' ? { ...c, text: `This Agreement is governed by the laws of ${law}.`, position: law === 'England and Wales' ? 'Standard' : 'Fallback' } : c) })} className={`rounded-full border px-3 py-1 text-sm ${draft.law === law ? 'border-foreground bg-foreground text-background' : 'hover:bg-muted'}`}>{law}</button>)}</div></div>
           <label className="flex items-center gap-2 rounded-md border p-3 text-sm"><input type="checkbox" checked={draft.personalData} onChange={e => update({ personalData: e.target.checked })} />The supplier will process personal data</label>
         </div>}
@@ -222,7 +353,7 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate }: { reques
 
         <div className="mt-6 flex items-center justify-between border-t pt-4">
           <Button variant="ghost" disabled={stepIndex === 0} onClick={() => setStep(STEPS[stepIndex - 1]?.id ?? 'type')}><ChevronLeft className="size-4" />Back</Button>
-          {stepIndex < STEPS.length - 1 && <Button onClick={() => setStep(STEPS[stepIndex + 1]?.id ?? 'review')}>Next<ChevronRight className="size-4" /></Button>}
+          {stepIndex < STEPS.length - 1 && <Button onClick={continueStep}>Next<ChevronRight className="size-4" /></Button>}
         </div>
       </section>
 

@@ -45,7 +45,7 @@ export const SUPPLIERS = [
   "Vandelay Imports",
   "Massive Dynamic",
 ];
-export const TYPES = ["MSA", "SOW", "NDA", "DPA", "SaaS", "Supply"] as const;
+export const TYPES = ["MSA", "SOW", "NDA", "DPA", "SaaS", "Supply", "Amendment"] as const;
 export const CATEGORIES = ["IT & Software", "Logistics", "Packaging", "Raw Materials", "Facilities", "Professional Services"];
 export const SUBCATEGORIES: Record<string, string[]> = {
   "IT & Software": ["Cloud services", "Enterprise software", "Cybersecurity", "IT consulting"],
@@ -298,6 +298,7 @@ export const TEMPLATES = [
   { id: "T-DPA", name: "Data Processing Agreement", type: "DPA", clauses: 18, uses: 96, updated: "2026-07-30" },
   { id: "T-SAAS", name: "SaaS Subscription", type: "SaaS", clauses: 21, uses: 77, updated: "2026-09-18" },
   { id: "T-SUP", name: "Supply Agreement", type: "Supply", clauses: 27, uses: 58, updated: "2026-06-11" },
+  { id: "T-AMENDMENT", name: "Contract Amendment", type: "Amendment", clauses: 7, uses: 0, updated: "2026-11-30" },
 ];
 
 /* ---------- Redlines ---------- */
@@ -572,6 +573,8 @@ export interface DraftContent {
   title: string; templateId: string; supplier: string; entity: string; parentId: string;
   origin: "Buyer template" | "Supplier paper"; sourceName: string; value: string; start: string; end: string;
   law: string; paymentDays: string; scope: string; personalData: boolean; clauses: DraftClause[]; currency?: string; paymentTiers?: import("@/lib/contract-extras").PaymentTiers | undefined;
+  category?: string; subcategory?: string; zone?: string; country?: string; parentSupplier?: string;
+  businessUnit?: string; costCenter?: string; requiredSignatureDate?: string; sourcingEvent?: string; businessNeed?: string;
 }
 export interface AuthoringDraft extends DraftContent {
   createdAt?: string; sharedAt?: string;
@@ -617,11 +620,14 @@ export function draftTemplateClauses(type: string, library: Clause[] = CLAUSES):
 export function newAuthoringDraft(id: string, request?: DemoRequest, library: Clause[] = CLAUSES): AuthoringDraft {
   const template = TEMPLATES.find(t => t.type === request?.type) ?? TEMPLATES[0];
   const type = template?.type ?? "MSA";
-  return { id, createdAt: DEMO_AS_OF, requestId: request?.id ?? null, owner: "L. Coelho", status: "Draft", title: request?.title ?? "New master services agreement", templateId: template?.id ?? "T-MSA", supplier: request?.supplier ?? "Acme Logistics", entity: request?.entity ?? LEGAL_ENTITIES[0] ?? "", parentId: request?.parentId ?? "", origin: request?.supplierPaper ? "Supplier paper" : "Buyer template", sourceName: "", value: request?.value ?? "250000", start: "2026-12-01", end: "2027-11-30", law: "England and Wales", paymentDays: String(BUYER_POLICY.paymentDays), scope: request?.purpose ?? "Regional service delivery, reporting and operational support.", personalData: request?.data ?? type === "DPA", clauses: draftTemplateClauses(type, library), versions: [], activity: [request ? `Created from ${request.id}` : "Draft workspace created"] };
+  const entity = request?.entity ?? LEGAL_ENTITIES[0] ?? "";
+  const country = /Brasil/i.test(entity) ? "Brazil" : /Europe/i.test(entity) ? "Germany" : /\(US\)/i.test(entity) ? "United States" : "";
+  const category = request?.category ?? "IT & Software";
+  return { id, createdAt: DEMO_AS_OF, requestId: request?.id ?? null, owner: "L. Coelho", status: "Draft", title: request?.title ?? "New master services agreement", templateId: template?.id ?? "T-MSA", supplier: request?.supplier ?? "Acme Logistics", entity, parentId: request?.parentId ?? "", origin: request?.supplierPaper ? "Supplier paper" : "Buyer template", sourceName: "", value: request?.value ?? "250000", start: "2026-12-01", end: "2027-11-30", law: "England and Wales", paymentDays: String(BUYER_POLICY.paymentDays), scope: request?.purpose ?? "Regional service delivery, reporting and operational support.", personalData: request?.data ?? type === "DPA", category, subcategory: SUBCATEGORIES[category]?.[0] ?? "", zone: country === "Brazil" ? "SAZ" : country === "United States" ? "NAZ" : country ? "EUR" : "", country, parentSupplier: "", businessUnit: request?.unit ?? BUSINESS_UNITS[0] ?? "", costCenter: request?.costCenter ?? "", requiredSignatureDate: request?.neededBy ?? "", sourcingEvent: request?.sourcingEvent ?? "", businessNeed: request?.purpose ?? "", clauses: draftTemplateClauses(type, library), versions: [], activity: [request ? `Created from ${request.id}` : "Draft workspace created"] };
 }
 export function draftContent(draft: AuthoringDraft): DraftContent {
-  const { title, templateId, supplier, entity, parentId, origin, sourceName, value, start, end, law, paymentDays, scope, personalData, clauses, currency = "USD", paymentTiers } = draft;
-  return { currency, ...(paymentTiers ? { paymentTiers: { mode: paymentTiers.mode, tiers: paymentTiers.tiers.map(t => ({ ...t })) } } : {}), title, templateId, supplier, entity, parentId, origin, sourceName, value, start, end, law, paymentDays, scope, personalData, clauses: clauses.map(c => ({ ...c, comments: [...c.comments] })) };
+  const { title, templateId, supplier, entity, parentId, origin, sourceName, value, start, end, law, paymentDays, scope, personalData, clauses, currency = "USD", paymentTiers, category, subcategory, zone, country, parentSupplier, businessUnit, costCenter, requiredSignatureDate, sourcingEvent, businessNeed } = draft;
+  return { currency, ...(paymentTiers ? { paymentTiers: { mode: paymentTiers.mode, tiers: paymentTiers.tiers.map(t => ({ ...t })) } } : {}), title, templateId, supplier, entity, parentId, origin, sourceName, value, start, end, law, paymentDays, scope, personalData, category, subcategory, zone, country, parentSupplier, businessUnit, costCenter, requiredSignatureDate, sourcingEvent, businessNeed, clauses: clauses.map(c => ({ ...c, comments: [...c.comments] })) };
 }
 export function saveDraftVersion(draft: AuthoringDraft, note: string): AuthoringDraft {
   const version = draft.versions.length + 1;
@@ -632,13 +638,16 @@ export function authoringErrors(draft: AuthoringDraft): string[] {
   const type = TEMPLATES.find(t => t.id === draft.templateId)?.type ?? "MSA";
   if (!draft.title.trim() || !draft.scope.trim()) errors.push("Enter a contract title and scope.");
   if (!draft.supplier || !draft.entity) errors.push("Select a counterparty and buying legal entity.");
+  if (!draft.category || !draft.subcategory) errors.push("Select a contract category and subcategory.");
+  if (!draft.zone) errors.push("Select a zone.");
   if (!draft.start || !draft.end || draft.end <= draft.start) errors.push("Contract end date must be after its effective date.");
   if (isCommercial(type) && (!draft.value.trim() || !Number.isFinite(Number(draft.value)) || Number(draft.value) < 0)) errors.push("Enter a valid non-negative committed value.");
   if (isCommercial(type) && draft.paymentTiers) errors.push(...paymentTierErrors(draft.paymentTiers));
   if (isCommercial(type) && (!draft.paymentDays.trim() || !Number.isInteger(Number(draft.paymentDays)) || Number(draft.paymentDays) < 1)) errors.push("Payment terms must be a positive whole number of days.");
   if (!draft.clauses.length || draft.clauses.some(c => !c.name.trim() || !c.text.trim())) errors.push("Include at least one complete clause.");
   if (draft.origin === "Supplier paper" && !draft.sourceName) errors.push("Attach the supplier's source document.");
-  if (["SOW", "DPA"].includes(type) && !CONTRACTS.some(c => c.id === draft.parentId && c.supplier === draft.supplier && c.type === "MSA" && ["Active", "Renewal"].includes(c.stage))) errors.push("Select an active parent MSA for this supplier.");
+  if (type === "SOW" && !CONTRACTS.some(c => c.id === draft.parentId && c.supplier === draft.supplier && c.type === "MSA" && ["Active", "Renewal"].includes(c.stage))) errors.push("Select an active parent MSA for this supplier.");
+  if (type === "Amendment" && !CONTRACTS.some(c => c.id === draft.parentId && c.supplier === draft.supplier)) errors.push("Select the agreement this amendment will change.");
   return errors;
 }
 export function authoringFindings(draft: AuthoringDraft) {
