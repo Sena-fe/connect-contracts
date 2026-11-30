@@ -575,7 +575,7 @@ export interface DraftContent {
   law: string; paymentDays: string; scope: string; personalData: boolean; clauses: DraftClause[]; currency?: string; paymentTiers?: import("@/lib/contract-extras").PaymentTiers | undefined;
   category?: string; subcategory?: string; zone?: string; country?: string; parentSupplier?: string;
   businessUnit?: string; costCenter?: string; requiredSignatureDate?: string; sourcingEvent?: string; businessNeed?: string;
-  pricingVolume?: { columns: { id: string; label: string }[]; rows: string[][] };
+  pricingVolume?: { columns: { id: string; label: string }[]; rows: string[][] } | undefined;
 }
 export interface AuthoringDraft extends DraftContent {
   createdAt?: string; sharedAt?: string;
@@ -621,6 +621,12 @@ export const REQUIRED_CLAUSE_NAMES: Record<string, string[]> = {
   Supply: ["Payment Terms", "Warranties", "Governing Law"],
   Amendment: ["Governing Law"],
 };
+export const RICH_CLAUSE_PREFIX = "__CONNECT_RICH_CLAUSE__";
+export function clausePlainText(value: string): string {
+  const text = value.startsWith(RICH_CLAUSE_PREFIX) ? value.slice(RICH_CLAUSE_PREFIX.length) : value;
+  return text.replace(/<br\s*\/?>/gi, "\n").replace(/<\/(?:p|li)>/gi, "\n").replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&quot;/gi, '"').replace(/&#39;/gi, "'");
+}
 export function draftTemplateClauses(type: string, library: Clause[] = CLAUSES): DraftClause[] {
   return (TEMPLATE_CLAUSE_NAMES[type] ?? TEMPLATE_CLAUSE_NAMES['MSA'] ?? []).flatMap(name => {
     const clause = library.find(c => c.name === name);
@@ -654,9 +660,9 @@ export function authoringErrors(draft: AuthoringDraft): string[] {
   if (isCommercial(type) && (!draft.value.trim() || !Number.isFinite(Number(draft.value)) || Number(draft.value) < 0)) errors.push("Enter a valid non-negative committed value.");
   if (isCommercial(type) && draft.paymentTiers) errors.push(...paymentTierErrors(draft.paymentTiers));
   if (isCommercial(type) && (!draft.paymentDays.trim() || !Number.isInteger(Number(draft.paymentDays)) || Number(draft.paymentDays) < 1)) errors.push("Payment terms must be a positive whole number of days.");
-  if (!draft.clauses.length || draft.clauses.some(c => !c.name.trim() || !c.text.trim())) errors.push("Include at least one complete clause.");
+  if (!draft.clauses.length || draft.clauses.some(c => !c.name.trim() || !clausePlainText(c.text).trim())) errors.push("Include at least one complete clause.");
   const requiredClauses = REQUIRED_CLAUSE_NAMES[type] ?? [];
-  for (const name of requiredClauses) if (!draft.clauses.some(c => c.name === name && c.text.trim())) errors.push(`The required ${name} clause must be included.`);
+  for (const name of requiredClauses) if (!draft.clauses.some(c => c.name === name && clausePlainText(c.text).trim())) errors.push(`The required ${name} clause must be included.`);
   if (draft.origin === "Supplier paper" && !draft.sourceName) errors.push("Attach the supplier's source document.");
   if (type === "SOW" && !CONTRACTS.some(c => c.id === draft.parentId && c.supplier === draft.supplier && c.type === "MSA" && ["Active", "Renewal"].includes(c.stage))) errors.push("Select an active parent MSA for this supplier.");
   if (type === "Amendment" && !CONTRACTS.some(c => c.id === draft.parentId && c.supplier === draft.supplier)) errors.push("Select the agreement this amendment will change.");

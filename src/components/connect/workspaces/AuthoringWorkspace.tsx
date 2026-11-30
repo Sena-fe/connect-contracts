@@ -5,6 +5,7 @@ import { usePersona } from "@/components/connect/PersonaContext";
 import { canAct, rowsForPersona } from "@/lib/personas";
 import { useEffect, useId, useRef, useState } from 'react';
 import { SearchSelect } from '@/components/connect/SearchSelect';
+import { TreeMultiSelect, type TreeSelectGroup } from '@/components/connect/TreeMultiSelect';
 import { Input } from '@/components/ui/input';
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@/components/ui/input-group';
 import { PricingVolumeEditor } from '@/components/connect/PricingVolumeEditor';
@@ -14,7 +15,7 @@ import { docxText } from '@/lib/docx-text';
 import { extractTerms } from '@/lib/lifecycle-gaps';
 import { consumeContractCreation } from '@/lib/contract-creation-start';
 import { toast } from 'sonner';
-import { Pencil, Plus, X, Save, Download, Sparkles, ArrowUp, ArrowDown, RotateCcw, Send, Check, ChevronLeft, ChevronRight, History, Lightbulb, FileText, ExternalLink, MessageSquare } from 'lucide-react';
+import { Pencil, Plus, X, Save, Download, Sparkles, ArrowUp, ArrowDown, RotateCcw, Send, Check, ChevronLeft, ChevronRight, History, Lightbulb, FileText, ExternalLink, MessageSquare, Bold, Italic, Underline, List, ListOrdered } from 'lucide-react';
 import { Pill } from '@/components/connect/primitives';
 import { Button } from '@/components/ui/button';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -22,7 +23,7 @@ import { ShieldCheck, Scale } from 'lucide-react';
 import { Sheet, SheetContent, SheetTitle, SheetDescription } from '@/components/ui/sheet';
 import { LibraryClausePicker } from '@/components/connect/LibraryClausePicker';
 import type { LibraryClause } from '@/data/contracts';
-import { CONTRACTS, CATEGORIES, SUBCATEGORIES, LEGAL_ENTITIES, SUPPLIERS, SUPPLIER_PROFILES, TEMPLATES, REQUIRED_CLAUSE_NAMES, authoringErrors, authoringFindings, draftContent, draftTemplateClauses, isCommercial, newAuthoringDraft, saveDraftVersion, sendAuthoringDraft, sendDraftToLegal, validateDraftByLegal, isLegalValidated, suggestedPaymentDays, CURRENCIES, simulateAI, fmtMoney, type AuthoringDraft, type DraftClause } from '@/data/contracts';
+import { CONTRACTS, CATEGORIES, SUBCATEGORIES, LEGAL_ENTITIES, SUPPLIERS, SUPPLIER_PROFILES, TEMPLATES, REQUIRED_CLAUSE_NAMES, RICH_CLAUSE_PREFIX, clausePlainText, authoringErrors, authoringFindings, draftContent, draftTemplateClauses, isCommercial, newAuthoringDraft, saveDraftVersion, sendAuthoringDraft, sendDraftToLegal, validateDraftByLegal, isLegalValidated, suggestedPaymentDays, CURRENCIES, simulateAI, fmtMoney, type AuthoringDraft, type DraftClause } from '@/data/contracts';
 import { useRequests } from '@/components/connect/RequestContext';
 import { returnDraftToProcurement } from '@/lib/legal-review';
 
@@ -40,6 +41,15 @@ const parseAmount = (text: string) => { const clean = text.replace(/[^0-9.]/g, '
 const TEMPLATE_BLURB: Record<string, string> = { MSA: 'Long-term services framework', SOW: 'Specific project under an MSA', NDA: 'Protect confidential info', DPA: 'Personal-data processing', SaaS: 'Software subscription', Supply: 'Goods & materials supply' };
 const ZONES = ['SAZ', 'NAZ', 'MAZ', 'APAC', 'AFR', 'EUR'];
 const COUNTRIES = ['Brazil', 'Germany', 'United Kingdom', 'United States'];
+const AUTHORING_CATEGORY_GROUPS: TreeSelectGroup[] = CATEGORIES.map(category => ({ id: category, label: category, items: (SUBCATEGORIES[category] ?? []).map(subcategory => ({ id: subcategory, label: subcategory })) }));
+const AUTHORING_ZONE_GROUPS: TreeSelectGroup[] = [
+  { id: 'SAZ', label: 'SAZ', items: [{ id: 'Brazil', label: 'Brazil' }] },
+  { id: 'NAZ', label: 'NAZ', items: [{ id: 'United States', label: 'United States' }] },
+  { id: 'MAZ', label: 'MAZ', items: [] },
+  { id: 'APAC', label: 'APAC', items: [] },
+  { id: 'AFR', label: 'AFR', items: [] },
+  { id: 'EUR', label: 'EUR', items: [{ id: 'Germany', label: 'Germany' }, { id: 'United Kingdom', label: 'United Kingdom' }] },
+];
 const makeContractName = (supplier: string, type: string, start: string, end: string) => {
   const years = [start.slice(0, 4), end.slice(0, 4)].filter(Boolean).join('–');
   return [supplier || 'New supplier', type, years].filter(Boolean).join(' · ');
@@ -57,12 +67,59 @@ const endDateAfterMonths = (start: string, months: number) => {
   return `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}-${String(end.getDate()).padStart(2, '0')}`;
 };
 
+const safeRichHtml = (html: string) => html.replace(/<!--[\s\S]*?-->/g, '').replace(/<(\/?)([a-z0-9]+)\b[^>]*>/gi, (tag, closing: string, name: string) => {
+  const normalized = name.toLowerCase();
+  if (!['b', 'strong', 'i', 'em', 'u', 'p', 'br', 'ul', 'ol', 'li'].includes(normalized)) return '';
+  return normalized === 'br' ? '<br>' : `<${closing}${normalized}>`;
+});
+const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;').replace(/'/g, '&#39;');
+const clauseHtml = (text: string) => text.startsWith(RICH_CLAUSE_PREFIX)
+  ? safeRichHtml(text.slice(RICH_CLAUSE_PREFIX.length))
+  : escapeHtml(text).replace(/\n/g, '<br>');
+const storeRichClause = (html: string) => `${RICH_CLAUSE_PREFIX}${safeRichHtml(html)}`;
+
+function InlineClauseEditor({ clause, onChange, onClose }: { clause: DraftClause; onChange: (text: string) => void; onClose: () => void }) {
+  const editorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    editor.innerHTML = clauseHtml(clause.text);
+    editor.focus();
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    range.collapse(false);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  // The clause is intentionally loaded once: keystrokes update the draft without moving the caret.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const format = (command: string) => {
+    editorRef.current?.focus();
+    document.execCommand(command, false);
+    if (editorRef.current) onChange(storeRichClause(editorRef.current.innerHTML));
+  };
+  return <div className="mt-3 overflow-hidden rounded-md border border-primary/40 bg-background shadow-sm ring-2 ring-primary/15">
+    <div className="flex flex-wrap items-center gap-1 border-b bg-muted/30 px-2 py-1.5" aria-label="Text formatting">
+      <Button type="button" size="icon-sm" variant="ghost" aria-label="Bold" title="Bold" onMouseDown={event => event.preventDefault()} onClick={() => format('bold')}><Bold /></Button>
+      <Button type="button" size="icon-sm" variant="ghost" aria-label="Italic" title="Italic" onMouseDown={event => event.preventDefault()} onClick={() => format('italic')}><Italic /></Button>
+      <Button type="button" size="icon-sm" variant="ghost" aria-label="Underline" title="Underline" onMouseDown={event => event.preventDefault()} onClick={() => format('underline')}><Underline /></Button>
+      <span className="mx-1 h-5 w-px bg-border" aria-hidden="true" />
+      <Button type="button" size="icon-sm" variant="ghost" aria-label="Bulleted list" title="Bulleted list" onMouseDown={event => event.preventDefault()} onClick={() => format('insertUnorderedList')}><List /></Button>
+      <Button type="button" size="icon-sm" variant="ghost" aria-label="Numbered list" title="Numbered list" onMouseDown={event => event.preventDefault()} onClick={() => format('insertOrderedList')}><ListOrdered /></Button>
+      <span className="ml-auto text-xs text-muted-foreground">Formatting is saved to the draft</span>
+    </div>
+    <div ref={editorRef} contentEditable role="textbox" aria-label={`Edit ${clause.name}`} aria-multiline="true" suppressContentEditableWarning onInput={event => onChange(storeRichClause(event.currentTarget.innerHTML))} className="min-h-40 px-4 py-3 font-serif text-sm leading-7 outline-none empty:before:text-muted-foreground empty:before:content-['Write_this_clause…']" />
+    <div className="flex justify-end border-t px-2 py-2"><Button type="button" size="sm" variant="ghost" onClick={event => { event.stopPropagation(); onClose(); }}><X />Close editor</Button></div>
+  </div>;
+}
+
 export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialStep = 'type', initialClause = '' }: { requestId?: string | undefined; draftId?: string | undefined; onNegotiate?: (id: string) => void; initialStep?: StepId; initialClause?: string }) {
   const reactId = useId();
   const { requests, drafts, saveDraft, library, saveClause } = useRequests(); const { persona } = usePersona();
   const me = PERSONA_OWNER[persona] ?? persona;
   const myClauses = library.filter(c => c.owner === me && ['Personal', 'Proposed', 'Rejected', 'Approved'].includes(c.status) && c.activity.some(a => a.startsWith('Saved to my clauses')));
-  const saveMine = (c: { name: string; text: string }) => { saveClause(personalClause(`CL-MY-${Date.now()}`, me, c.name, c.text, draft.templateId ? (TEMPLATES.find(t => t.id === draft.templateId)?.type ?? 'MSA') : 'MSA')); toast.success(`${c.name} saved to my clauses`); };
+  const saveMine = (c: { name: string; text: string }) => { saveClause(personalClause(`CL-MY-${Date.now()}`, me, c.name, clausePlainText(c.text), draft.templateId ? (TEMPLATES.find(t => t.id === draft.templateId)?.type ?? 'MSA') : 'MSA')); toast.success(`${c.name} saved to my clauses`); };
   const propose = (c: LibraryClause) => { saveClause(proposeClause(c, '')); toast.success(`${c.name} sent to Legal for the shared library`); };
   const approvedLibrary = library.filter(c => c.status === 'Approved');
   const intake = requests.find(r => r.id === requestId && r.status === 'In authoring');
@@ -76,8 +133,10 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
   const [titleEdited, setTitleEdited] = useState(false);
   const [extracting, setExtracting] = useState(false);
   const [setupErrors, setSetupErrors] = useState<string[]>([]);
+  const [supplierProfileName, setSupplierProfileName] = useState<string | null>(null);
   const [legalNote, setLegalNote] = useState('');
   const [focusClause, setFocusClause] = useState('');
+  const [editingClause, setEditingClause] = useState('');
   const [commenting, setCommenting] = useState('');
   const [comment, setComment] = useState('');
   const [note, setNote] = useState('');
@@ -113,7 +172,7 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
   const stepDone: Record<StepId, boolean> = {
     type: !!draft.title.trim() && !!draft.supplier && !!draft.entity && !!draft.category && !!draft.subcategory && !!draft.zone && !!draft.start && !!draft.end && draft.end > draft.start && (!['SOW', 'Amendment'].includes(type) || !!draft.parentId),
     terms: !!draft.start && !!draft.end && draft.end > draft.start && (!commercial || Number(draft.value) >= 0),
-    clauses: !!draft.scope.trim() && draft.clauses.length > 0 && draft.clauses.every(c => c.text.trim()),
+    clauses: !!draft.scope.trim() && draft.clauses.length > 0 && draft.clauses.every(c => clausePlainText(c.text).trim()),
     legal: legalOk || draft.status === 'Negotiation',
     review: draft.status === 'Negotiation',
   };
@@ -139,7 +198,7 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
       }
       return next;
     });
-    setFindings(null); setErrors([]);
+    setFindings(null); setErrors([]); setSetupErrors([]);
   }
   function copyAgreement(id: string) {
     const source = CONTRACTS.find(c => c.id === id); if (!source) return;
@@ -196,7 +255,7 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
   }
   async function review() { setBusy(true); setFindings(await simulateAI(authoringFindings(draft))); setBusy(false); }
   function exportDocument() {
-    const text = `${draft.title}\n${draft.id} · ${template?.name}\n${draft.entity} / ${draft.supplier}\nEffective: ${draft.start} · End: ${draft.end}\nCommitted value: ${commercial ? fmtAmount(draft.value) : '0'} ${currency}\nPayment terms: ${draft.paymentTiers ? paymentTiersText(draft.paymentTiers) : `${draft.paymentDays} days`}\nLegal: ${legalOk ? `validated v${draft.legal?.version}` : 'not validated'}\nScope: ${draft.scope}\nParent agreement: ${draft.parentId || 'None'}\nGoverning law: ${draft.law}\n\n${draft.clauses.map((c, i) => `${i + 1}. ${c.name}\n${c.text}`).join('\n\n')}\n\nDRAFT · Fictional presentation document · Not executed`;
+    const text = `${draft.title}\n${draft.id} · ${template?.name}\n${draft.entity} / ${draft.supplier}\nEffective: ${draft.start} · End: ${draft.end}\nCommitted value: ${commercial ? fmtAmount(draft.value) : '0'} ${currency}\nPayment terms: ${draft.paymentTiers ? paymentTiersText(draft.paymentTiers) : `${draft.paymentDays} days`}\nLegal: ${legalOk ? `validated v${draft.legal?.version}` : 'not validated'}\nScope: ${draft.scope}\nParent agreement: ${draft.parentId || 'None'}\nGoverning law: ${draft.law}\n\n${draft.clauses.map((c, i) => `${i + 1}. ${c.name}\n${clausePlainText(c.text)}`).join('\n\n')}\n\nDRAFT · Fictional presentation document · Not executed`;
     const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' })); const a = document.createElement('a'); a.href = url; a.download = `${draft.id}-draft.txt`; a.click(); URL.revokeObjectURL(url);
   }
   const hl = (s: StepId) => (step === s ? 'rounded bg-primary-soft/70 px-1 -mx-1 transition-colors' : 'transition-colors');
@@ -212,7 +271,7 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
         ...(['SOW', 'Amendment'].includes(type) && !draft.parentId ? ['Select the required parent agreement.'] : []),
       ];
       setSetupErrors(issues);
-      if (issues.length) return;
+      if (issues.length) toast.info('Some required details are still missing. You can continue now, but add them before sending the contract for approval.');
     }
     setStep(STEPS[stepIndex + 1]?.id ?? 'review');
   }
@@ -247,7 +306,7 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <div className="text-sm font-medium">Supplier <span className="text-unfavorable">*</span><SearchSelect ariaLabel="Supplier" placeholder="Search suppliers…" className={field} value={draft.supplier} options={SUPPLIERS} onChange={v => update({ supplier: v, parentId: '' })} renderOptionAction={option => {
                 const profile = SUPPLIER_PROFILES.find(s => s.name === option.value);
-                return profile ? <Link to="/suppliers/$id" params={{ id: profile.id }} target="_blank" rel="noreferrer" className="shrink-0 rounded px-2 py-1.5 text-xs font-medium text-primary hover:bg-primary-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">View profile<ExternalLink className="ml-1 inline size-3" /></Link> : null;
+                return profile ? <button type="button" onClick={() => setSupplierProfileName(profile.name)} className="shrink-0 rounded px-2 py-1.5 text-xs font-medium text-primary hover:bg-primary-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">View profile<ExternalLink className="ml-1 inline size-3" /></button> : null;
               }} /></div>
               <div className="text-sm font-medium">Parent supplier / group<SearchSelect ariaLabel="Parent supplier group" placeholder="Search supplier groups…" className={field} value={draft.parentSupplier ?? ''} emptyLabel="No parent supplier" options={SUPPLIERS} onChange={v => update({ parentSupplier: v })} /></div>
               <div className="text-sm font-medium">Our legal entity <span className="text-unfavorable">*</span><SearchSelect ariaLabel="Our legal entity" placeholder="Search legal entities…" className={field} value={draft.entity} options={LEGAL_ENTITIES} onChange={v => update({ entity: v })} /></div>
@@ -256,10 +315,11 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
           <section className="border-t pt-6">
             <h3 className="text-sm font-semibold">Classification & ownership</h3>
             <div className="mt-3 grid gap-4 sm:grid-cols-2">
-              <div className="text-sm font-medium">Category <span className="text-unfavorable">*</span><SearchSelect ariaLabel="Contract category" placeholder="Search categories…" className={field} value={draft.category ?? ''} options={CATEGORIES} onChange={v => update({ category: v })} /></div>
-              <div className="text-sm font-medium">Subcategory <span className="text-unfavorable">*</span><SearchSelect ariaLabel="Contract subcategory" placeholder="Search subcategories…" className={field} value={draft.subcategory ?? ''} options={SUBCATEGORIES[draft.category ?? ''] ?? []} onChange={v => update({ subcategory: v })} /></div>
-              <div className="text-sm font-medium">Zone <span className="text-unfavorable">*</span><SearchSelect ariaLabel="Zone" placeholder="Select a zone…" className={field} value={draft.zone ?? ''} options={ZONES} onChange={v => update({ zone: v })} /></div>
-              <div className="text-sm font-medium">Country <span className="text-xs font-normal text-muted-foreground">Optional</span><SearchSelect ariaLabel="Country" placeholder="Select a country…" className={field} value={draft.country ?? ''} options={COUNTRIES} onChange={v => update({ country: v })} /></div>
+              <div className="sm:col-span-2 grid gap-3 sm:grid-cols-2">
+                <TreeMultiSelect label="Category & subcategory" emptyLabel="Select a category" groups={AUTHORING_CATEGORY_GROUPS} value={draft.category ? [draft.subcategory ? `item:${draft.category}:${draft.subcategory}` : `group:${draft.category}`] : []} onApply={selection => { const child = selection.find(item => item.startsWith('item:')); const [category = '', subcategory = ''] = child ? child.slice(5).split(':') : [selection.find(item => item.startsWith('group:'))?.slice(6) ?? '']; update({ category, subcategory }); }} />
+                <TreeMultiSelect label="Zone & country" emptyLabel="Select a zone" groups={AUTHORING_ZONE_GROUPS} value={draft.zone ? [draft.country ? `item:${draft.zone}:${draft.country}` : `group:${draft.zone}`] : []} onApply={selection => { const child = selection.find(item => item.startsWith('item:')); const [zone = '', country = ''] = child ? child.slice(5).split(':') : [selection.find(item => item.startsWith('group:'))?.slice(6) ?? '']; update({ zone, country }); }} />
+              </div>
+              <p className="sm:col-span-2 -mt-2 text-xs text-muted-foreground">Country is optional; select a zone or a country within it.</p>
               <div className="text-sm font-medium">Business unit<SearchSelect ariaLabel="Business unit" placeholder="Search business units…" className={field} value={draft.businessUnit ?? ''} options={[...new Set(CONTRACTS.map(c => c.businessUnit).filter(Boolean))]} onChange={v => update({ businessUnit: v })} /></div>
               <div className="text-sm font-medium">Cost center<SearchSelect ariaLabel="Cost center" placeholder="Search cost centers…" className={field} value={draft.costCenter ?? ''} options={[...new Set(CONTRACTS.map(c => c.costCenter).filter(Boolean))]} onChange={v => update({ costCenter: v })} /></div>
             </div>
@@ -269,7 +329,7 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
             <h3 className="text-sm font-semibold">Agreement period & references</h3>
             <div className="mt-3 grid gap-4 sm:grid-cols-2">
               <label className="text-sm font-medium">Effective date <span className="text-unfavorable">*</span><input type="date" className={field} value={draft.start} onChange={e => update({ start: e.target.value })} /></label>
-              <div className="text-sm font-medium"><div className="flex flex-wrap items-center justify-between gap-2"><label htmlFor="contract-end-date">End date <span className="text-unfavorable">*</span></label><div className="flex gap-1" role="group" aria-label="Set contract duration">{[12, 24, 36].map(months => <button key={months} type="button" disabled={!draft.start} aria-pressed={draft.end === endDateAfterMonths(draft.start, months)} onClick={() => update({ end: endDateAfterMonths(draft.start, months) })} className={`rounded border px-2 py-1 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${draft.end === endDateAfterMonths(draft.start, months) ? 'border-primary bg-primary-soft text-foreground' : 'text-muted-foreground hover:bg-muted'}`}>{months} mo</button>)}</div></div><input id="contract-end-date" type="date" className={field} value={draft.end} onChange={e => update({ end: e.target.value })} /></div>
+              <div className="min-w-0 text-sm font-medium"><label htmlFor="contract-end-date">End date <span className="text-unfavorable">*</span></label><div className="mt-1 flex min-w-0 items-center gap-2"><input id="contract-end-date" type="date" className={`${field} mt-0 min-w-0 flex-1`} value={draft.end} onChange={e => update({ end: e.target.value })} /><div className="flex shrink-0 gap-1" role="group" aria-label="Set contract duration">{[12, 24, 36].map(months => <button key={months} type="button" disabled={!draft.start} aria-pressed={draft.end === endDateAfterMonths(draft.start, months)} onClick={() => update({ end: endDateAfterMonths(draft.start, months) })} className={`h-11 rounded-md border px-2 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${draft.end === endDateAfterMonths(draft.start, months) ? 'border-primary bg-primary-soft text-foreground' : 'text-muted-foreground hover:bg-muted'}`}>{months} mo</button>)}</div></div></div>
               <label className="text-sm font-medium">Required signature date <span className="text-xs font-normal text-muted-foreground">Optional</span><input type="date" className={field} value={draft.requiredSignatureDate ?? ''} onChange={e => update({ requiredSignatureDate: e.target.value })} /></label>
               <label className="text-sm font-medium">Source event reference <span className="text-xs font-normal text-muted-foreground">Optional</span><Input className="mt-1" value={draft.sourcingEvent ?? ''} onChange={e => update({ sourcingEvent: e.target.value })} placeholder="e.g. sourcing event ID" /></label>
               <div className="text-sm font-medium sm:col-span-2">Parent agreement{['SOW', 'Amendment'].includes(type) ? <span className="text-unfavorable"> *</span> : <span className="text-xs font-normal text-muted-foreground"> · Optional</span>}<SearchSelect ariaLabel="Parent agreement" placeholder="Search agreements…" className={field} value={draft.parentId} emptyLabel="No parent agreement" options={[{ value: '', label: 'None' }, ...parentAgreements.map(c => ({ value: c.id, label: `${c.id} · ${c.title}` }))]} onChange={v => update({ parentId: v })} /></div>
@@ -287,7 +347,7 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
             <p className="mt-1 text-xs text-muted-foreground">Generated from supplier, type and agreement dates. You can change it at any time.</p>
             <div className="mt-3 flex gap-2"><Input aria-label="Contract name" className="min-w-0" value={draft.title} onChange={e => { setTitleEdited(true); update({ title: e.target.value }); }} /><Button type="button" variant="outline" size="icon" aria-label="Regenerate contract name" title="Regenerate contract name" onClick={() => { setTitleEdited(false); update({ title: makeContractName(draft.supplier, type, draft.start, draft.end) }); }}><RotateCcw className="size-4" /></Button></div>
           </section>
-          {setupErrors.length > 0 && <div role="alert" className="rounded-md border border-unfavorable/30 bg-unfavorable-soft p-3 text-sm"><p className="font-medium">Complete the required contract details</p><ul className="mt-1 list-inside list-disc">{setupErrors.map(e => <li key={e}>{e}</li>)}</ul></div>}
+          {setupErrors.length > 0 && <div role="status" className="rounded-md border bg-muted/40 p-3 text-sm"><p className="font-medium">Some required details are still missing</p><p className="mt-1 text-xs text-muted-foreground">You can continue for now. Add these details before sending the contract for approval.</p><ul className="mt-1 list-inside list-disc text-xs text-muted-foreground">{setupErrors.map(e => <li key={e}>{e}</li>)}</ul></div>}
         </div>}
 
         {step === 'terms' && <div className="space-y-5">
@@ -308,42 +368,25 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
               <div><h3 id="clauses-heading" className="text-base font-semibold">Contract clauses</h3><p className="mt-1 text-sm text-muted-foreground">{draft.clauses.length} clauses · {REQUIRED_CLAUSE_NAMES[type]?.length ?? 0} required by this template</p></div>
               <Button type="button" onClick={() => setClauseLibraryOpen(true)}><Plus className="size-4" />Add clause</Button>
             </div>
-            <p className="mb-3 rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">Required clauses stay in the agreement. You can edit their wording; contact Legal if the required set needs to change.</p>
             <ol className="space-y-2">{draft.clauses.map((c, i) => {
               const required = (REQUIRED_CLAUSE_NAMES[type] ?? []).includes(c.name);
               return <li key={c.id} className="rounded-md border bg-card p-3">
                 <div className="flex items-start gap-3">
                   <span className="pt-2 text-xs tabular-nums text-muted-foreground">{i + 1}</span>
-                  <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setFocusClause(c.id)}>
+                  <button type="button" aria-pressed={focusClause === c.id} className={`min-w-0 flex-1 text-left ${focusClause === c.id ? 'text-primary' : ''}`} onClick={() => setFocusClause(c.id)}>
                     <span className="flex flex-wrap items-center gap-2"><span className="font-medium">{c.name}</span>{required && <span className="inline-flex items-center gap-1 rounded-sm bg-primary-soft px-2 py-0.5 text-xs font-medium"><ShieldCheck className="size-3" />Required</span>}<Pill tone={c.position === 'Custom' ? 'unfavorable' : c.position === 'Fallback' ? 'primary' : 'neutral'}>{c.position === 'Custom' ? 'Edited' : c.position}</Pill></span>
-                    <span className="mt-1 block line-clamp-2 text-sm leading-relaxed text-muted-foreground">{c.text || 'No wording yet. Open the editor to add text.'}</span>
                   </button>
                   <div className="flex shrink-0 items-center gap-1">
                     <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={`Move ${c.name} up`} disabled={i === 0} onClick={() => move(i, -1)}><ArrowUp className="size-4" /></Button>
                     <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={`Move ${c.name} down`} disabled={i === draft.clauses.length - 1} onClick={() => move(i, 1)}><ArrowDown className="size-4" /></Button>
+                    <Button type="button" variant={editingClause === c.id ? 'secondary' : 'ghost'} size="icon" className="size-8" aria-label={`Edit ${c.name} in live contract`} title="Edit text in live contract" aria-pressed={editingClause === c.id} onClick={() => { setFocusClause(c.id); setEditingClause(c.id); }}><Pencil className="size-4" /></Button>
                     <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={`Remove ${c.name}`} title={required ? 'Required by this template' : 'Remove clause'} disabled={required} onClick={() => update({ clauses: draft.clauses.filter(d => d.id !== c.id) })}><X className="size-4" /></Button>
                   </div>
                 </div>
               </li>;
             })}</ol>
+            <Button type="button" variant="outline" className="mt-3 h-12 w-full border-dashed text-sm" onClick={() => setClauseLibraryOpen(true)}><Plus className="size-4" />Add clause</Button>
           </section>
-
-          <Sheet open={!!draft.clauses.find(c => c.id === focusClause)} onOpenChange={open => { if (!open) setFocusClause(''); }}>
-            <SheetContent side="right" className="flex w-[min(760px,calc(100vw-12px))] sm:max-w-[760px] flex-col gap-0 overflow-y-auto p-0 sm:w-[min(760px,calc(100vw-24px))]">
-              {(() => { const clause = draft.clauses.find(c => c.id === focusClause); if (!clause) return null; const approved = approvedLibrary.find(a => a.id === clause.id && a.contractTypes.includes(type)); const required = (REQUIRED_CLAUSE_NAMES[type] ?? []).includes(clause.name); return <>
-                <div className="border-b px-6 py-5 pr-14"><SheetTitle>Edit clause</SheetTitle><SheetDescription className="mt-1">{clause.name}{required ? ' · Required by this template' : ''}</SheetDescription></div>
-                <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
-                  {required && <p className="rounded-md border bg-muted/30 p-3 text-sm">This clause is required by the template and cannot be removed here. Contact Legal if the required set needs to change.</p>}
-                  <label className="block text-sm font-medium">Clause wording<textarea autoFocus aria-label={`Edit ${clause.name}`} rows={18} className={`${field} mt-2 min-h-[360px] resize-y p-4 text-sm leading-6`} value={clause.text} onChange={e => editClause(clause.id, { text: e.target.value, position: 'Custom' })} /></label>
-                  {approved && <div className="space-y-2"><p className="text-sm font-medium">Approved wording</p><Button type="button" variant="outline" onClick={() => editClause(clause.id, { text: approved.standard, position: 'Standard' })}><RotateCcw className="size-4" />Restore standard</Button><div className="grid gap-2">{approved.fallbacks.map((fallback, index) => <div key={index} className="rounded-md border p-3"><div className="flex items-center justify-between gap-3"><span className="text-sm font-medium">Fallback {index + 1}</span><Button type="button" size="sm" variant="outline" onClick={() => editClause(clause.id, { text: fallback, position: 'Fallback' })}>Use fallback</Button></div><p className="mt-2 text-sm leading-relaxed text-muted-foreground">{fallback}</p></div>)}</div></div>}
-                  {clause.comments.map((text, index) => <p key={index} className="rounded-md bg-muted/30 p-3 text-sm"><span className="font-medium">L. Coelho:</span> {text}</p>)}
-                  {commenting === clause.id ? <div className="flex gap-2"><Input aria-label="Clause comment" value={comment} onChange={e => setComment(e.target.value)} placeholder="Add an internal note" /><Button type="button" disabled={!comment.trim()} onClick={() => { editClause(clause.id, { comments: [...clause.comments, comment.trim()] }); setCommenting(''); setComment(''); }}>Add note</Button></div> : <Button type="button" variant="outline" onClick={() => { setCommenting(clause.id); setComment(''); }}><MessageSquare className="size-4" />Add internal note</Button>}
-                  {persona === 'Legal' && clause.position === 'Custom' && clause.text.trim() && <Button type="button" variant="outline" onClick={() => saveMine(clause)}><Save className="size-4" />Save to my clauses</Button>}
-                </div>
-                <div className="flex justify-end border-t px-6 py-4"><Button type="button" onClick={() => setFocusClause('')}>Done</Button></div>
-              </>; })()}
-            </SheetContent>
-          </Sheet>
 
           <Sheet open={clauseLibraryOpen} onOpenChange={setClauseLibraryOpen}>
             <SheetContent side="right" className="flex w-[min(760px,calc(100vw-12px))] sm:max-w-[760px] flex-col gap-0 overflow-y-auto p-0 sm:w-[min(760px,calc(100vw-24px))]">
@@ -405,13 +448,35 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
             <p className={`mt-3 ${hl('terms')}`}>It is effective from <b>{doc.start || '—'}</b> until <b>{doc.end || '—'}</b>{commercial && <>, with a committed value of <b>{fmtAmount(doc.value)} {docCurrency}</b> payable {doc.paymentTiers ? <b>as follows: {paymentTiersText(doc.paymentTiers)}</b> : <>within <b>{doc.paymentDays} days</b></>}</>}, and is governed by the laws of <b>{doc.law}</b>.{doc.personalData && ' The Supplier will process personal data on the Buyer’s behalf.'}</p>
             <h2 className={`mt-6 text-sm font-bold uppercase tracking-wide ${hl('clauses')}`}>Scope</h2>
             <p className={`mt-1 whitespace-pre-wrap ${hl('clauses')}`}>{doc.scope || <span className="text-muted-foreground">Describe the scope…</span>}</p>
-            {doc.clauses.map((c, i) => <section key={c.id} data-clause={c.id} onClick={() => { setStep('clauses'); setFocusClause(c.id); }} className={`group -mx-3 mt-4 cursor-pointer rounded px-3 py-1 transition ${focusClause === c.id && step === 'clauses' ? 'bg-primary-soft/70 ring-1 ring-primary' : 'hover:bg-muted/60'}`}>
-              <h3 className="flex items-center gap-2 text-sm font-bold">{i + 1}. {c.name}{c.position !== 'Standard' && <span className={`rounded px-1.5 font-sans text-[10px] font-medium ${c.position === 'Custom' ? 'bg-unfavorable-soft text-unfavorable' : 'bg-primary-soft'}`}>{c.position}</span>}{c.comments.length > 0 && <MessageSquare className="size-3 text-muted-foreground" />}</h3>
-              <p className="mt-1 whitespace-pre-wrap">{c.text || <span className="text-muted-foreground">Write this clause…</span>}</p>
-            </section>)}
+            {doc.clauses.map((c, i) => {
+              const selected = focusClause === c.id && step === 'clauses';
+              const approved = approvedLibrary.find(item => item.id === c.id && item.contractTypes.includes(type));
+              return <section key={c.id} data-clause={c.id} onClick={() => { setStep('clauses'); setFocusClause(c.id); }} className={`group -mx-3 mt-4 scroll-mt-8 cursor-pointer rounded px-3 py-2 transition-all duration-300 ease-out ${selected ? 'scale-[1.003] bg-primary-soft/70 shadow-sm ring-2 ring-primary' : 'hover:bg-muted/60'}`}>
+                <div className="flex items-start gap-2">
+                  <h3 className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-sm font-bold">{i + 1}. {c.name}{c.position !== 'Standard' && <span className={`rounded px-1.5 font-sans text-[10px] font-medium ${c.position === 'Custom' ? 'bg-unfavorable-soft text-unfavorable' : 'bg-primary-soft'}`}>{c.position === 'Custom' ? 'Edited' : c.position}</span>}{c.comments.length > 0 && <MessageSquare className="size-3 text-muted-foreground" />}</h3>
+                  {selected && editingClause === c.id && <div className="flex shrink-0 items-center gap-1 font-sans">
+                    <Button type="button" size="icon-sm" variant="ghost" aria-label="Close clause editor" title="Close editor" onClick={event => { event.stopPropagation(); setEditingClause(''); setFocusClause(''); }}><X /></Button>
+                  </div>}
+                </div>
+                {editingClause === c.id
+                  ? <InlineClauseEditor clause={c} onChange={text => editClause(c.id, { text, position: 'Custom' })} onClose={() => { setEditingClause(''); setFocusClause(''); }} />
+                  : <div className="mt-1 whitespace-pre-wrap" dangerouslySetInnerHTML={{ __html: clauseHtml(c.text) || '<span class=\"text-muted-foreground\">Write this clause…</span>' }} />}
+                {selected && approved && <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-primary/15 pt-3 font-sans" onClick={event => event.stopPropagation()}>
+                  <span className="mr-1 text-xs text-muted-foreground">Approved wording</span>
+                  <Button type="button" size="sm" variant={c.position === 'Standard' ? 'secondary' : 'outline'} disabled={c.position === 'Standard'} onClick={() => { setEditingClause(''); editClause(c.id, { text: approved.standard, position: 'Standard' }); }}>Standard{c.position === 'Standard' ? ' · In use' : ''}</Button>
+                  {approved.fallbacks.map((fallback, index) => {
+                    const position = 'Fallback' as const;
+                    const active = c.position === position && c.text === fallback;
+                    return <Button key={index} type="button" size="sm" variant={active ? 'secondary' : 'outline'} disabled={active} onClick={() => { setEditingClause(''); editClause(c.id, { text: fallback, position }); }}>Option {index + 1}{active ? ' · In use' : ''}</Button>;
+                  })}
+                </div>}
+                {selected && c.comments.map((text, index) => <p key={index} className="mt-2 rounded bg-background/70 p-2 font-sans text-xs"><span className="font-semibold">L. Coelho:</span> {text}</p>)}
+                {selected && (commenting === c.id ? <div className="mt-3 flex gap-2 font-sans" onClick={event => event.stopPropagation()}><Input aria-label="Clause comment" value={comment} onChange={event => setComment(event.target.value)} placeholder="Add an internal note" /><Button type="button" size="sm" disabled={!comment.trim()} onClick={() => { editClause(c.id, { comments: [...c.comments, comment.trim()] }); setCommenting(''); setComment(''); }}>Add note</Button></div> : <Button type="button" size="sm" variant="ghost" className="mt-2 font-sans" onClick={event => { event.stopPropagation(); setCommenting(c.id); setComment(''); }}><MessageSquare />Add internal note</Button>)}
+              </section>;
+            })}
             <div className="mt-10 grid grid-cols-2 gap-8 text-xs text-muted-foreground"><div className="border-t pt-2">For {doc.entity}</div><div className="border-t pt-2">For {doc.supplier}</div></div>
           </article>
-          <p className="mt-3 text-center text-[11px] text-muted-foreground">Click any clause to edit it · fictional demo document</p>
+          <p className="mt-3 text-center text-[11px] text-muted-foreground">Choose the pencil in the clause list to edit its wording here · fictional demo document</p>
         </div>
       </div>
     </div>
@@ -421,6 +486,7 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
       <AlertDialogDescription>{confirm === 'procurement' ? 'Your proposed changes and note will be saved for Procurement. This does not validate the contract or send a message outside this demo.' : confirm === 'legal' ? `${dirty ? 'Your changes will be saved as a new version and' : `v${draft.versions.length} will be`} sent to Legal. You can send to the supplier once Legal validates it. Simulated — no message is sent.` : `The Legal-validated v${draft.legal?.version} will be shared with ${draft.supplier} and the draft moves to negotiation. Simulated — no message is sent.`}</AlertDialogDescription></AlertDialogHeader>
       <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => { const k = confirm; setConfirm(null); if (k === 'procurement') { const returned = returnDraftToProcurement(draft, legalNote); saveDraft(returned); setDraft(returned); setLegalNote(''); toast.success('Proposal returned to Procurement · simulated'); } else if (k === 'legal') void sendLegal(); else send(); }}>{confirm === 'procurement' ? 'Return to Procurement' : confirm === 'legal' ? 'Send to Legal' : 'Send to supplier'}</AlertDialogAction></AlertDialogFooter>
     </AlertDialogContent></AlertDialog>
+    <Sheet open={supplierProfileName !== null} onOpenChange={open => { if (!open) setSupplierProfileName(null); }}><SheetContent side="right" className="w-full overflow-y-auto sm:max-w-xl">{supplierProfileName && (() => { const profile = SUPPLIER_PROFILES.find(item => item.name === supplierProfileName); const contracts = CONTRACTS.filter(item => item.supplier === supplierProfileName); const initials = supplierProfileName.split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase(); return <div className="space-y-5 pt-4"><SheetTitle className="flex items-center gap-3"><span className="grid size-11 place-items-center rounded-full bg-primary-soft text-sm text-primary">{initials}</span>{supplierProfileName}</SheetTitle><SheetDescription>Supplier profile · staying in contract setup</SheetDescription>{profile && <div className="grid grid-cols-2 gap-3 text-sm"><div className="rounded-md border p-3"><span className="text-muted-foreground">Category</span><p className="mt-1 font-medium">{profile.category}</p></div><div className="rounded-md border p-3"><span className="text-muted-foreground">Headquarters</span><p className="mt-1 font-medium">{profile.headquarters}</p></div><div className="rounded-md border p-3"><span className="text-muted-foreground">Contact</span><p className="mt-1 font-medium">{profile.contact}</p></div><div className="rounded-md border p-3"><span className="text-muted-foreground">Relationship owner</span><p className="mt-1 font-medium">{profile.owner}</p></div></div>}<section><h3 className="mb-2 text-sm font-semibold">Existing contracts</h3><div className="divide-y rounded-md border">{contracts.map(item => <div key={item.id} className="p-3"><p className="font-medium">{item.title}</p><p className="mt-1 text-xs text-muted-foreground">{item.id} · {item.type} · {item.stage}</p></div>)}</div></section></div>; })()}</SheetContent></Sheet>
     <Sheet open={history} onOpenChange={setHistory}><SheetContent className="overflow-y-auto"><SheetTitle>Versions & activity</SheetTitle><SheetDescription>Restore an earlier version into the working draft.</SheetDescription>
       <div className="mt-4 space-y-3">{[...draft.versions].reverse().map(v => <div key={v.version} className="border-b pb-3"><div className="text-sm font-semibold">v{v.version} · {v.note}</div><Button variant="link" size="sm" className="px-0" onClick={() => { update(v.content); setHistory(false); toast.info(`Restored v${v.version}`); }}>Restore</Button></div>)}{!draft.versions.length && <p className="text-sm text-muted-foreground">No versions saved yet.</p>}</div>
       <h3 className="mt-6 text-sm font-semibold">Activity</h3><ul className="mt-2 space-y-1 text-xs text-muted-foreground">{draft.activity.map((a, i) => <li key={i}>{a}</li>)}</ul>
