@@ -2,20 +2,20 @@ import { usePersona } from "@/components/connect/PersonaContext";
 import { rowsForPersona, supplierSharedContracts, SUPPLIER_ORG } from "@/lib/personas";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { Download, Search, RotateCcw, Users } from "lucide-react";
-import { PageHeader, Pill, RiskPill, SummaryStrip } from "@/components/connect/primitives";
+import { Download, Search, RotateCcw } from "lucide-react";
+import { PageHeader, Pill, RiskPill } from "@/components/connect/primitives";
 import { DataTable } from "@/components/connect/DataTable";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
-  STAGES,
-  TYPES,
   fmtMoney,
   repositoryRows,
   newRepositoryState,
-  renewalNotice,
   daysUntil,
+  CATEGORIES,
+  SUBCATEGORIES,
 } from "@/data/contracts";
+import { canAct } from "@/lib/personas";
 import { useRequests } from "@/components/connect/RequestContext";
 import { ObligationBubbles, waitingForRow } from "@/components/connect/WaitingOn";
 import { JourneyProgressCell } from "@/components/connect/ContractJourney";
@@ -49,22 +49,41 @@ const labels: Record<Column, string> = {
 };
 const defaults: Column[] = ["supplier", "type", "stage", "value", "end", "risk"];
 const field = "rounded-sm border bg-background px-3 py-2 text-sm";
+const xml = (value: unknown) => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+function excelFile(files: { name: string; content: string }[]) {
+  const encoder = new TextEncoder();
+  const crc32 = (bytes: Uint8Array) => { let crc = -1; for (const byte of bytes) { crc ^= byte; for (let i = 0; i < 8; i++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0); } return (crc ^ -1) >>> 0; };
+  const chunks: Uint8Array[] = []; const central: Uint8Array[] = []; let offset = 0;
+  const u16 = (n: number) => [n & 255, (n >>> 8) & 255]; const u32 = (n: number) => [...u16(n), ...u16(n >>> 16)];
+  for (const file of files) {
+    const name = encoder.encode(file.name), data = encoder.encode(file.content), crc = crc32(data);
+    const local = new Uint8Array([...u32(0x04034b50), ...u16(20), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(crc), ...u32(data.length), ...u32(data.length), ...u16(name.length), ...u16(0), ...name, ...data]);
+    const directory = new Uint8Array([...u32(0x02014b50), ...u16(20), ...u16(20), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(crc), ...u32(data.length), ...u32(data.length), ...u16(name.length), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(offset), ...name]);
+    chunks.push(local); central.push(directory); offset += local.length;
+  }
+  const directorySize = central.reduce((sum, item) => sum + item.length, 0);
+  const end = new Uint8Array([...u32(0x06054b50), ...u16(0), ...u16(0), ...u16(files.length), ...u16(files.length), ...u32(directorySize), ...u32(offset), ...u16(0)]);
+  return new Blob([...chunks, ...central, end], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+}
 export function RepositoryWorkspace() {
   const ctx = useRequests(); const { drafts, approvals, signaturePackets, negotiations, repositoryRecords, obligations } = ctx;
-  const [quick, setQuick] = useState<"All" | "Mine" | "Overdue" | "Approval" | "Signature">("All"); const { persona } = usePersona();
+  const [quick, setQuick] = useState<"All" | "Owned" | "Expired" | "Approval" | "Signature">("All"); const { persona } = usePersona();
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [type, setType] = useState("All");
-  const [stage, setStage] = useState("All");
-  const [risk, setRisk] = useState("All");
-  const [scope, setScope] = useState("Current");
-  const [owner, setOwner] = useState("All");
+  const [category, setCategory] = useState("All");
+  const [subcategory, setSubcategory] = useState("All");
+  const [zone, setZone] = useState("All");
+  const [country, setCountry] = useState("All");
   const [page, setPage] = useState(1);
   const allRows = repositoryRows(drafts, approvals, signaturePackets, negotiations, repositoryRecords);
   const rows = (persona === "Supplier" ? supplierSharedContracts(allRows) : rowsForPersona(persona, allRows)).map((row) => {
     const record = repositoryRecords.find((r) => r.id === row.id) ?? newRepositoryState(row);
     return {
       ...row,
+      category: row.contract?.category ?? "",
+      subcategory: row.contract?.subcategory ?? "",
+      country: /Brasil/i.test(row.legalEntity) ? "Brazil" : /Europe/i.test(row.legalEntity) ? "Germany" : /\(US\)/i.test(row.legalEntity) ? "United States" : "",
+      zone: /Brasil|\(US\)/i.test(row.legalEntity) ? "Americas" : /Europe/i.test(row.legalEntity) ? "Europe" : "",
       owner: record.owner,
       businessUnit: record.businessUnit,
       tags: record.tags,
@@ -78,147 +97,67 @@ export function RepositoryWorkspace() {
   const filtered = rows
     .filter(
       (c) =>
-        (quick === "All" || (quick === "Approval" || quick === "Signature" ? c.stage === quick : quick === "Mine" ? c.owner === "L. Coelho" : c.obligationList.some((o) => o.status === "Overdue"))) &&
-        (scope === "All" || c.archived === (scope === "Archived")) &&
-        (type === "All" || c.type === type) &&
-        (stage === "All" || c.stage === stage) &&
-        (risk === "All" || c.risk === risk) &&
-        (owner === "All" || c.owner === owner) &&
+        (quick === "All" || (quick === "Approval" || quick === "Signature" ? c.stage === quick : quick === "Owned" ? c.owner === "L. Coelho" : c.stage === "Expired")) &&
+        (category === "All" || c.category === category) &&
+        (subcategory === "All" || c.subcategory === subcategory) &&
+        (zone === "All" || c.zone === zone) &&
+        (country === "All" || c.country === country) &&
         `${c.id} ${c.title} ${c.supplier} ${c.legalEntity} ${c.contract?.purchaseOrder ?? ""} ${c.contract?.sourcingEvent ?? ""} ${c.tags} ${c.notes} ${c.fileNames} ${c.draft?.clauses.map((v) => v.text).join(" ") ?? ""} ${c.contract?.law ?? ""} ${c.contract?.liabilityCap ?? ""}`
           .toLowerCase()
           .includes(query.toLowerCase()),
     );
   type Row = (typeof rows)[number];
   const selected = defaults;
-  function exportCsv() {
-    const data = [
-      ["ID", "Title", ...selected.map((c) => labels[c])],
-      ...filtered.map((r) => [r.id, r.title, ...selected.map((c) => r[c] ?? "")]),
-    ];
-    const url = URL.createObjectURL(
-      new Blob(
-        [
-          data
-            .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","))
-            .join("\r\n"),
-        ],
-        { type: "text/csv" },
-      ),
-    );
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "connect-repository.csv";
-    a.click();
-    URL.revokeObjectURL(url);
+  function exportExcel() {
+    const data = [["ID", "Title", ...selected.map((c) => labels[c])], ...filtered.map((r) => [r.id, r.title, ...selected.map((c) => r[c] ?? "")])];
+    const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${data.map((row, ri) => `<row r="${ri + 1}">${row.map((value, ci) => { const ref = `${String.fromCharCode(65 + ci)}${ri + 1}`; return typeof value === "number" ? `<c r="${ref}"><v>${value}</v></c>` : `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${xml(value)}</t></is></c>`; }).join("")}</row>`).join("")}</sheetData></worksheet>`;
+    const file = excelFile([
+      { name: "[Content_Types].xml", content: `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>` },
+      { name: "_rels/.rels", content: `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>` },
+      { name: "xl/workbook.xml", content: `<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Contracts" sheetId="1" r:id="rId1"/></sheets></workbook>` },
+      { name: "xl/_rels/workbook.xml.rels", content: `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>` },
+      { name: "xl/worksheets/sheet1.xml", content: sheet },
+    ]);
+    const url = URL.createObjectURL(file); const a = document.createElement("a"); a.href = url; a.download = "connect-contracts.xlsx"; a.click(); URL.revokeObjectURL(url);
   }
   return (
     <>
       <PageHeader
-        eyebrow={persona === "Supplier" ? `Contracts · ${SUPPLIER_ORG}` : "Contracts"}
+        eyebrow={persona === "Supplier" ? `Contracts · ${SUPPLIER_ORG}` : undefined}
         title={persona === "Supplier" ? "My contracts" : "Contracts"}
-        description="Every contract, draft and obligation in one list."
+        description="All your contracts, together in one place."
         right={
           <div className="flex flex-wrap gap-2">
-            {persona !== "Supplier" && <><Button variant="outline" asChild><Link to="/search">AI search</Link></Button>
-            <Button variant="outline" asChild><Link to="/families">Families</Link></Button>
-            <Button variant="outline" asChild><Link to="/import">Import</Link></Button>
-            <Button variant="outline" asChild><Link to="/outline-agreements">Outline agreements</Link></Button>
-            <Button variant="outline" asChild>
-              <Link to="/suppliers">
-                <Users className="size-4" />
-                Suppliers
-              </Link>
-            </Button>
-            </>}
-            <Button variant="outline" onClick={exportCsv}>
+            {canAct(persona, "draft.edit") && <Button asChild><Link to="/contract-creation">Create contract</Link></Button>}
+            <Button variant="outline" onClick={exportExcel}>
               <Download className="size-4" />
-              Export CSV
+              Export Excel
             </Button>
           </div>
         }
       />
-      <SummaryStrip label="Repository summary" items={[
-        { label: "Current records", value: rows.filter(r=>!r.archived).length, tone: "primary" },
-        { label: "Executed agreements", value: rows.filter(r=>['Active','Renewal'].includes(r.stage)).length, tone: "favorable" },
-        { label: "Notice deadlines · 30 days", value: rows.filter(r=>r.contract&&['Active','Renewal'].includes(r.stage)&&renewalNotice(r.contract).days>=0&&renewalNotice(r.contract).days<=30).length, tone: "unfavorable" },
-        { label: "Archived records", value: rows.filter(r=>r.archived).length },
-      ]} />
       <div className="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="Quick filters">
-        {([["All", "All"], ["Mine", "Mine"], ["Approval", "Needs approval"], ["Signature", "Needs signature"], ["Overdue", "Has overdue obligations"]] as const).map(([k, l]) => (
+        {([["All", "All"], ["Owned", "Owned by me"], ["Approval", "On DAG"], ["Signature", "Awaiting signature"], ["Expired", "Expired"]] as const).map(([k, l]) => (
           <button key={k} type="button" aria-pressed={quick === k} onClick={() => setQuick(k)} className={`rounded-full border px-3 py-1 text-xs font-medium ${quick === k ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:bg-muted"}`}>{l}</button>
         ))}
         {(quick === "Approval" || quick === "Signature") && persona !== "Supplier" && <Link to="/approvals-signature" className="ml-auto text-xs font-medium text-primary hover:underline">Open approve & sign workspace →</Link>}
       </div>
-      <div className="mb-4 flex flex-wrap gap-2">
+      <div className="mb-3 grid grid-cols-4 gap-2 max-lg:grid-cols-2 max-sm:grid-cols-1">
+        {[
+          { label: "Category", value: category, set: (v: string) => { setCategory(v); setSubcategory("All"); }, options: ["All", ...CATEGORIES] },
+          { label: "Subcategory", value: subcategory, set: setSubcategory, options: ["All", ...(category === "All" ? [...new Set(Object.values(SUBCATEGORIES).flat())] : SUBCATEGORIES[category] ?? [])] },
+          { label: "Zone", value: zone, set: (v: string) => { setZone(v); setCountry("All"); }, options: ["All", "Americas", "Europe"] },
+          { label: "Country", value: country, set: setCountry, options: ["All", ...(zone === "Europe" ? ["Germany"] : zone === "Americas" ? ["Brazil", "United States"] : ["Brazil", "Germany", "United States"])] },
+        ].map((f) => <select key={f.label} aria-label={f.label} className={field} value={f.value} onChange={(e) => { f.set(e.target.value); setPage(1); }}>
+          {f.options.map((o) => <option key={o} value={o}>{o === "All" ? ({ Category: "All categories", Subcategory: "All subcategories", Zone: "All zones", Country: "All countries" }[f.label]) : o}</option>)}
+        </select>)}
+      </div>
+      <div className="mb-4 flex gap-2">
         <div className="relative min-w-48 flex-1">
           <Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
-          <Input
-            aria-label="Search repository"
-            placeholder="Search contracts, terms, tags or files"
-            className="pl-9"
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setPage(1);
-            }}
-          />
+          <Input aria-label="Search repository" placeholder="Search contracts, terms, tags or files" className="pl-9" value={query} onChange={(e) => { setQuery(e.target.value); setPage(1); }} />
         </div>
-        {[
-          {
-            label: "Record scope",
-            value: scope,
-            set: setScope,
-            options: ["Current", "Archived", "All"],
-          },
-          { label: "Contract type", value: type, set: setType, options: ["All", ...TYPES] },
-          { label: "Workflow stage", value: stage, set: setStage, options: ["All", ...STAGES] },
-          {
-            label: "Contract risk",
-            value: risk,
-            set: setRisk,
-            options: ["All", "high", "medium", "low"],
-          },
-          {
-            label: "Contract owner",
-            value: owner,
-            set: setOwner,
-            options: ["All", ...new Set(rows.map((r) => r.owner))],
-          },
-        ].map((f) => (
-          <select
-            key={f.label}
-            aria-label={f.label}
-            className={field}
-            value={f.value}
-            onChange={(e) => {
-              f.set(e.target.value);
-              setPage(1);
-            }}
-          >
-            {f.options.map((o) => (
-              <option key={o} value={o}>
-                {o === "All" ? f.label : o}
-              </option>
-            ))}
-          </select>
-        ))}
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Reset filters"
-          title="Reset filters"
-          onClick={() => {
-            setQuery("");
-            setType("All");
-            setStage("All");
-            setRisk("All");
-            setScope("Current");
-            setOwner("All");
-            setPage(1);
-          }}
-        >
-          <RotateCcw className="size-4" />
-        </Button>
+        <Button variant="ghost" size="icon" aria-label="Reset filters" title="Reset filters" onClick={() => { setQuery(""); setCategory("All"); setSubcategory("All"); setZone("All"); setCountry("All"); setPage(1); }}><RotateCcw className="size-4" /></Button>
       </div>
       <div className={previewId ? "grid min-w-0 items-start gap-3 grid-cols-[minmax(0,1fr)_minmax(320px,43%)] max-[680px]:grid-cols-1" : "min-w-0"}>
       <DataTable tableId="repository" rows={filtered} rowKey={(c) => c.id} pageSize={15} rowClassName={(c) => previewId === c.id ? "bg-accent/40" : "hover:bg-muted/40"} columns={[

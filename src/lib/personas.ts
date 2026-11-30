@@ -1,6 +1,6 @@
 import type { NotificationKind } from "@/lib/notifications";
 import { NAV_GROUPS, OBLIGATION_TABS, entryMatches, type NavGroup } from "@/lib/navigation";
-import { Home, Scale, FileText, BookOpen, ListChecks, Tags, Inbox, PenTool, CheckSquare, ScrollText } from "lucide-react";
+import { Home, FileText, BookOpen, ListChecks, Tags, PenTool, CheckSquare, ScrollText } from "lucide-react";
 
 export const PERSONAS = ["Buyer", "Legal", "Ops", "Supplier"] as const;
 export type Persona = (typeof PERSONAS)[number];
@@ -39,8 +39,8 @@ const g = (label: string, description: string, icon: NavGroup["icon"], to: strin
 
 /** Each non-Buyer persona gets a short menu named by its own jobs. */
 const PERSONA_NAV: Record<Exclude<Persona, "Buyer">, NavGroup[]> = {
-  Legal: [g("My work", "Contracts waiting on Legal", Home, "/"), g("Reviews", "Drafts and rounds to validate", Scale, "/contract-creation"), g("Approve & sign", "Approval decisions and signature packets", CheckSquare, "/approvals-signature"), g("Contracts", "All contracts", FileText, "/repository"), g("Clause library", "Approve clause wording", BookOpen, "/clauses")],
-  Ops: [g("My work", "Deadlines waiting on you", Home, "/"), { ...g("Obligations & consumption", "Evidence, due dates and consumption", ListChecks, "/obligations"), tabs: OBLIGATION_TABS }, g("Price sheets", "Upload and maintain prices", Tags, "/price-sheet"), g("Outline agreements", "OLAs, releases and consumption", ScrollText, "/outline-agreements"), g("Requests", "Raise a new need", Inbox, "/requests")],
+  Legal: [g("My work", "Contracts waiting on Legal", Home, "/"), g("Contracts", "All contracts", FileText, "/repository"), g("Clause library", "Approve clause wording", BookOpen, "/clauses")],
+  Ops: [g("My work", "Deadlines waiting on you", Home, "/"), { ...g("Obligations & consumption", "Evidence, due dates and consumption", ListChecks, "/obligations"), tabs: OBLIGATION_TABS }, g("Price sheets", "Upload and maintain prices", Tags, "/price-sheet"), g("Outline agreements", "OLAs, releases and consumption", ScrollText, "/outline-agreements")],
   Supplier: [g("My work", "Waiting on your organisation", Home, "/"), g("Negotiations", "Review shared terms", PenTool, "/negotiation"), g("Signatures", "Your signature requests", CheckSquare, "/signature"), g("My contracts", "Agreements and obligations", FileText, "/my-contracts"), g("Outline agreements", "Your agreements and purchase orders", Tags, "/outline-agreements")],
 };
 

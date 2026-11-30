@@ -1,6 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import type { LinkProps } from "@tanstack/react-router";
-import { Home, Inbox, PenTool, FileText, Building2, Settings, Signature, ListChecks, ScrollText } from "lucide-react";
+import { Home, FileText, Building2, Settings, ListChecks, ScrollText } from "lucide-react";
 
 type To = NonNullable<LinkProps["to"]>;
 export type NavEntry = { label: string; description: string; to: To };
@@ -13,9 +13,6 @@ export const OBLIGATION_TABS: NonNullable<NavGroup["tabs"]> = [{ label: "Obligat
 
 export const NAV_GROUPS: NavGroup[] = [
   one("My work", "Everything waiting on you", Home, "/"),
-  one("Requests", "Request & intake", Inbox, "/requests", [{ label: "Requests", to: "/requests" }, { label: "Sourcing plan", to: "/sourcing-plan" }, { label: "Import contract", to: "/import" }]),
-  one("Drafts", "Draft, Legal & negotiate", PenTool, "/contract-creation"),
-  one("Approve & sign", "Approval decisions & signature packets", Signature, "/approvals-signature"),
   one("Contracts", "All contracts & renewals", FileText, "/my-contracts", [
     { label: "All contracts", to: "/my-contracts" },
     { label: "Renewals", to: "/renewals" },

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, Columns3, GripVertical, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -16,8 +16,9 @@ export type Column<T> = {
   className?: string;
 };
 type Layout = { order: string[]; hidden: string[]; sort?: { id: string; desc: boolean } | undefined };
-/** Session-only table layouts, kept while switching tabs. */
+/** Session cache plus local preference persistence for the user's table layout. */
 const layouts = new Map<string, Layout>();
+const storageKey = (id: string) => `connect-contracts:table-layout:v1:${id}`;
 const initial = <T,>(cols: Column<T>[]): Layout => ({ order: cols.map(c => c.id), hidden: cols.filter(c => c.hidden).map(c => c.id) });
 
 export function applyLayout<T>(rows: T[], cols: Column<T>[], layout: Layout) {
@@ -35,8 +36,29 @@ export function applyLayout<T>(rows: T[], cols: Column<T>[], layout: Layout) {
 export function DataTable<T>({ tableId, rows, columns, rowKey, empty = 'No records match your filters.', pageSize, rowClassName, toolbar }: {
   tableId: string; rows: T[]; columns: Column<T>[]; rowKey: (row: T) => string; empty?: string; pageSize?: number; rowClassName?: (row: T) => string; toolbar?: ReactNode;
 }) {
+  const columnKey = columns.map(c => c.id).join('|');
   const [layout, setLayoutState] = useState<Layout>(() => layouts.get(tableId) ?? initial(columns));
-  const setLayout = (l: Layout) => { layouts.set(tableId, l); setLayoutState(l); };
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(storageKey(tableId));
+      if (!raw) return;
+      const saved = JSON.parse(raw) as Partial<Layout>;
+      if (!Array.isArray(saved.order) || !Array.isArray(saved.hidden)) return;
+      const valid = new Set(columnKey.split('|'));
+      const next: Layout = {
+        order: saved.order.filter((id): id is string => typeof id === 'string' && valid.has(id)),
+        hidden: saved.hidden.filter((id): id is string => typeof id === 'string' && valid.has(id)),
+        sort: saved.sort && typeof saved.sort.id === 'string' && valid.has(saved.sort.id) && typeof saved.sort.desc === 'boolean' ? saved.sort : undefined,
+      };
+      layouts.set(tableId, next);
+      setLayoutState(next);
+    } catch { /* Keep the default layout when stored preferences are unavailable. */ }
+  }, [tableId, columnKey]);
+  const setLayout = (l: Layout) => {
+    layouts.set(tableId, l);
+    setLayoutState(l);
+    try { localStorage.setItem(storageKey(tableId), JSON.stringify(l)); } catch { /* Storage can be disabled or full. */ }
+  };
   const [drag, setDrag] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const { ordered, visible, sorted } = useMemo(() => applyLayout(rows, columns, layout), [rows, columns, layout]);
@@ -66,9 +88,9 @@ export function DataTable<T>({ tableId, rows, columns, rowKey, empty = 'No recor
     <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
       <span>{sorted.length} records{layout.sort && ` · sorted by ${columns.find(c => c.id === layout.sort!.id)?.header} ${layout.sort.desc ? '↓' : '↑'}`} · drag headers to reorder</span>
       <div className="flex items-center gap-1">{toolbar}
-        <Popover><PopoverTrigger asChild><Button variant="outline" size="sm"><Columns3 className="size-4" />Columns</Button></PopoverTrigger>
+        <Popover><PopoverTrigger asChild><Button variant="outline" size="default"><Columns3 className="size-4" />Customize columns</Button></PopoverTrigger>
           <PopoverContent align="end" className="w-64 p-2">
-            <div className="mb-1 flex items-center justify-between px-1"><span className="text-xs font-medium text-muted-foreground">Show, hide and drag to reorder</span><Button variant="ghost" size="icon" className="size-7" aria-label="Reset columns" title="Reset columns" onClick={() => setLayout(initial(columns))}><RotateCcw className="size-3.5" /></Button></div>
+            <div className="mb-1 flex items-center justify-between px-1"><span className="text-xs font-medium text-muted-foreground">Choose and reorder columns. Saved automatically.</span><Button variant="ghost" size="icon" className="size-7" aria-label="Reset columns" title="Reset columns" onClick={() => setLayout(initial(columns))}><RotateCcw className="size-3.5" /></Button></div>
             <ul>{ordered.map(c => <li key={c.id} {...dragProps(c.id)} className={`flex cursor-grab items-center gap-2 rounded px-1 py-1.5 text-sm hover:bg-muted ${drag === c.id ? 'opacity-40' : ''}`}>
               <GripVertical className="size-4 text-muted-foreground" />
               <label className="flex flex-1 items-center gap-2"><input type="checkbox" disabled={c.locked} checked={!layout.hidden.includes(c.id)} onChange={e => setLayout({ ...layout, hidden: e.target.checked ? layout.hidden.filter(h => h !== c.id) : [...layout.hidden, c.id] })} />{c.header || 'Actions'}</label>

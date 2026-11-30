@@ -47,6 +47,14 @@ export const SUPPLIERS = [
 ];
 export const TYPES = ["MSA", "SOW", "NDA", "DPA", "SaaS", "Supply"] as const;
 export const CATEGORIES = ["IT & Software", "Logistics", "Packaging", "Raw Materials", "Facilities", "Professional Services"];
+export const SUBCATEGORIES: Record<string, string[]> = {
+  "IT & Software": ["Cloud services", "Enterprise software", "Cybersecurity", "IT consulting"],
+  Logistics: ["Freight", "Warehousing", "Courier services"],
+  Packaging: ["Primary packaging", "Secondary packaging", "Labels"],
+  "Raw Materials": ["Chemicals", "Food ingredients", "Industrial materials"],
+  Facilities: ["Maintenance", "Cleaning", "Utilities"],
+  "Professional Services": ["Consulting", "Legal services", "Staff augmentation"],
+};
 const OWNERS = ["A. Martins", "L. Coelho", "J. Patel", "M. Rossi", "S. Kim"];
 const LAWS = ["England & Wales", "New York", "Delaware", "Germany", "Brazil"];
 
@@ -56,6 +64,7 @@ export interface Contract {
   supplier: string;
   type: (typeof TYPES)[number];
   category: string;
+  subcategory: string;
   stage: Stage;
   value: number;
   start: string;
@@ -115,12 +124,14 @@ export const CONTRACTS: Contract[] = Array.from({ length: 40 }, (_, i) => {
   const start = addDays(today, executed ? -Math.round(30 + rnd() * 900) : Math.round(30 + rnd() * 60));
   const end = addDays(today, stage === "Expired" ? -Math.round(rnd() * 60) : Math.round(15 + rnd() * 700));
   const value = isCommercial(type) ? Math.round((50 + rnd() * 4950) * 1000) : 0;
+  const category = at(SUPPLIER_CATEGORIES, i);
   return {
     id: `C-${1001 + i}`,
     title: `${supplier} ${type}${type === "SOW" ? " – Phase " + (1 + (i % 3)) : ""}`,
     supplier,
     type,
-    category: at(SUPPLIER_CATEGORIES, i),
+    category,
+    subcategory: at(SUBCATEGORIES[category], i),
     stage,
     value,
     start: iso(start),
