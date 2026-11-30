@@ -16,6 +16,8 @@ export type Column<T> = {
   hidden?: boolean;
   /** Column cannot be hidden (e.g. the record title). */
   locked?: boolean;
+  /** Hide the header sort/filter popover for action and utility columns. */
+  headerMenu?: boolean;
   className?: string;
 };
 export type TableViewMode = { id: string; label: string; icon: ReactNode };
@@ -206,7 +208,7 @@ export function DataTable<T>({ tableId, rows, columns, rowKey, empty = 'No recor
           const active = layout.sort?.id === c.id;
           return <th key={c.id} {...dragProps(c.id)} aria-sort={active ? (layout.sort!.desc ? 'descending' : 'ascending') : undefined} className={`${th} cursor-grab select-none whitespace-nowrap ${drag === c.id ? 'opacity-40' : ''}`}>
             <span className="inline-flex items-center uppercase">{c.sort ? <button type="button" onClick={() => toggleSort(c)} className={`inline-flex items-center gap-1 hover:text-foreground ${active ? 'text-foreground' : ''}`}>{c.header}{active ? (layout.sort!.desc ? <ArrowDown className="size-3" /> : <ArrowUp className="size-3" />) : <ArrowUpDown className="size-3 opacity-40" />}</button> : c.header}
-              {enableHeaderFilters && <ColumnMenu column={c} rows={rows} active={filters[c.id]} onFilter={filter => { setFilters(previous => { const next = { ...previous }; if (filter) next[c.id] = filter; else delete next[c.id]; return next; }); setPage(1); }} onSort={desc => { setLayout({ ...layout, sort: { id: c.id, desc } }); }} />}
+              {enableHeaderFilters && c.headerMenu !== false && <ColumnMenu column={c} rows={rows} active={filters[c.id]} onFilter={filter => { setFilters(previous => { const next = { ...previous }; if (filter) next[c.id] = filter; else delete next[c.id]; return next; }); setPage(1); }} onSort={desc => { setLayout({ ...layout, sort: { id: c.id, desc } }); }} />}
             </span>
           </th>;
         })}</tr></thead>

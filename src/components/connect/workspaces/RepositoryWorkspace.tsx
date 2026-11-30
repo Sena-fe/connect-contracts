@@ -4,7 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { Archive, ArrowUpRight, Building2, CalendarDays, CalendarRange, ChevronDown, ChevronLeft, ChevronRight, Copy, Download, Ellipsis, FilePenLine, FilePlus2, FileText, Kanban, LayoutGrid, RotateCcw, Search, Table2, Trash2, Undo2 } from "lucide-react";
+import { Archive, Building2, CalendarDays, CalendarRange, ChevronDown, ChevronLeft, ChevronRight, Copy, Download, Ellipsis, FilePenLine, FilePlus2, FileText, Kanban, LayoutGrid, RotateCcw, Search, Table2, Trash2, Undo2 } from "lucide-react";
 import { PageHeader, Pill } from "@/components/connect/primitives";
 import { DataTable, type TableViewMode } from "@/components/connect/DataTable";
 import { Button } from "@/components/ui/button";
@@ -389,7 +389,6 @@ export function RepositoryWorkspace() {
         {!row.archived && action("Duplicate as a new draft", <Copy className="size-4"/>, () => duplicateContract(row))}
         {!row.archived && action("Continue editing", <FilePenLine className="size-4"/>, () => editDraft(row.id, row.draft?.status === "Negotiation" ? "negotiation" : "authoring"))}
       </> : <>
-        {action("Open contract", <ArrowUpRight className="size-4"/>, () => openRecord(row))}
         {!row.archived && action("Duplicate as a new draft", <Copy className="size-4"/>, () => duplicateContract(row))}
         {!row.archived && row.workflowStatus === "Active" && action("Start an amendment", <FilePenLine className="size-4"/>, () => navigate({ to: "/amendments", search: { contractId: row.id } }))}
         {!row.archived && row.workflowStatus === "Expired" && !["Terminated", "Closed"].includes(row.stage) && action("Start renewal", <RotateCcw className="size-4"/>, () => navigate({ to: "/renewals", search: { contractId: row.id } }))}
@@ -552,7 +551,7 @@ export function RepositoryWorkspace() {
             return String(value ?? "Not set");
           },
         })),
-        { id: "actions", header: "Actions", locked: true, className: "w-40 min-w-40", cell: (c: Row) => repositoryActions(c) },
+        { id: "actions", header: "Actions", locked: true, headerMenu: false, className: "w-40 min-w-40", cell: (c: Row) => repositoryActions(c) },
       ]} />
       <Sheet open={previewId !== null} onOpenChange={(open) => { if (!open) setPreviewId(null); }}>
         <SheetContent side="right" className="w-full gap-0 overflow-y-auto p-0 sm:max-w-2xl">
