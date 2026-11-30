@@ -58,6 +58,7 @@ const columns = [
   "volumeCommitment",
   "awardJustification",
   "comments",
+  "parentSupplier", "category", "subcategory", "zone", "country", "parentAgreement", "requiredSignatureDate", "sourceEvent", "paper", "businessNeed", "costCenter",
 ] as const;
 type Column = (typeof columns)[number];
 const labels: Record<Column, string> = {
@@ -82,6 +83,7 @@ const labels: Record<Column, string> = {
   volumeCommitment: "Volume Commitment",
   awardJustification: "Award Justification",
   comments: "Comments",
+  parentSupplier: "Parent Supplier / Group", category: "Category", subcategory: "Subcategory", zone: "Zone", country: "Country", parentAgreement: "Parent Agreement", requiredSignatureDate: "Required Signature Date", sourceEvent: "Source Event Reference", paper: "Document Source", businessNeed: "Business Need", costCenter: "Cost Center",
 };
 const defaults: Column[] = ["start", "end", "actualPaymentTerm", "value"];
 const VIEWED_KEY = "connect-contracts:repository:last-viewed:v1";
@@ -213,8 +215,15 @@ export function RepositoryWorkspace() {
     return {
       ...row,
       actualPaymentTerm: row.draft ? Number(row.draft.paymentDays) || null : row.contract?.paymentTerms ?? null,
-      category: row.contract?.category ?? "",
-      subcategory: row.contract?.subcategory ?? "",
+      category: row.draft?.category ?? row.contract?.category ?? "",
+      subcategory: row.draft?.subcategory ?? row.contract?.subcategory ?? "",
+      parentSupplier: row.draft?.parentSupplier ?? "",
+      parentAgreement: row.draft?.parentId ?? row.contract?.parentId ?? "",
+      requiredSignatureDate: row.draft?.requiredSignatureDate ?? "",
+      sourceEvent: row.draft?.sourcingEvent ?? row.contract?.sourcingEvent ?? "",
+      paper: row.draft?.origin ?? row.contract?.documentOrigin ?? "Not set",
+      businessNeed: row.draft?.businessNeed ?? "",
+      costCenter: row.draft?.costCenter ?? row.contract?.costCenter ?? "",
       auctioned: "Not set",
       savings: null as number | null,
       savingsBU: null as number | null,
@@ -227,10 +236,10 @@ export function RepositoryWorkspace() {
       awardJustification: "Not set",
       comments: record.notes || "Not set",
       workflowStatus: workflowStatusFor(row),
-      country: /Brasil/i.test(row.legalEntity) ? "Brazil" : /Europe/i.test(row.legalEntity) ? "Germany" : /\(US\)/i.test(row.legalEntity) ? "United States" : "",
-      zone: ZONE_BY_COUNTRY[/Brasil/i.test(row.legalEntity) ? "Brazil" : /Europe/i.test(row.legalEntity) ? "Germany" : /\(US\)/i.test(row.legalEntity) ? "United States" : ""] ?? "",
+      country: row.draft?.country || (/Brasil/i.test(row.legalEntity) ? "Brazil" : /Europe/i.test(row.legalEntity) ? "Germany" : /\(US\)/i.test(row.legalEntity) ? "United States" : ""),
+      zone: row.draft?.zone || ZONE_BY_COUNTRY[/Brasil/i.test(row.legalEntity) ? "Brazil" : /Europe/i.test(row.legalEntity) ? "Germany" : /\(US\)/i.test(row.legalEntity) ? "United States" : ""] || "",
       owner: record.owner,
-      businessUnit: record.businessUnit,
+      businessUnit: row.draft?.businessUnit || record.businessUnit,
       tags: record.tags,
       archived: record.archived,
       workflowWithdrawal: record.workflowWithdrawal,
@@ -539,9 +548,9 @@ export function RepositoryWorkspace() {
         ...columns.map((key) => ({
           id: key,
           header: labels[key],
-          hidden: !defaults.includes(key),
           className: "whitespace-nowrap",
-          filterKind: (["value", "actualPaymentTerm", "savings", "savingsBU", "savingsLBB", "paymentTermImprovement"].includes(key) ? "number" : key === "start" || key === "end" ? "date" : "text") as "number" | "date" | "text",
+          hidden: !defaults.includes(key) && !["start", "end", "actualPaymentTerm", "value"].includes(key),
+          filterKind: (["value", "actualPaymentTerm", "savings", "savingsBU", "savingsLBB", "paymentTermImprovement"].includes(key) ? "number" : ["start", "end", "requiredSignatureDate"].includes(key) ? "date" : "text") as "number" | "date" | "text",
           filterValue: (c: Row) => c[key] as string | number,
           sort: (c: Row) => c[key] as string | number,
           cell: (c: Row) => {

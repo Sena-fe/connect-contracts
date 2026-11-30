@@ -103,9 +103,10 @@ export function DataTable<T>({ tableId, rows, columns, rowKey, empty = 'No recor
       const saved = JSON.parse(raw) as Partial<Layout>;
       if (!Array.isArray(saved.order) || !Array.isArray(saved.hidden)) return;
       const valid = new Set(columnKey.split('|'));
+      const newlyAddedHidden = columns.filter(column => column.hidden && !saved.order.includes(column.id)).map(column => column.id);
       const next: Layout = {
         order: saved.order.filter((id): id is string => typeof id === 'string' && valid.has(id)),
-        hidden: saved.hidden.filter((id): id is string => typeof id === 'string' && valid.has(id)),
+        hidden: [...new Set([...saved.hidden.filter((id): id is string => typeof id === 'string' && valid.has(id)), ...newlyAddedHidden])],
         sort: saved.sort && typeof saved.sort.id === 'string' && valid.has(saved.sort.id) && typeof saved.sort.desc === 'boolean' ? saved.sort : undefined,
       };
       layouts.set(tableId, next);
