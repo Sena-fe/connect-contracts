@@ -14,7 +14,7 @@ import { docxText } from '@/lib/docx-text';
 import { extractTerms } from '@/lib/lifecycle-gaps';
 import { consumeContractCreation } from '@/lib/contract-creation-start';
 import { toast } from 'sonner';
-import { Pencil, Plus, X, Save, Download, Sparkles, ArrowUp, ArrowDown, RotateCcw, Send, Check, ChevronLeft, ChevronRight, History, Lightbulb, FileText, ExternalLink } from 'lucide-react';
+import { Pencil, Plus, X, Save, Download, Sparkles, ArrowUp, ArrowDown, RotateCcw, Send, Check, ChevronLeft, ChevronRight, History, Lightbulb, FileText, ExternalLink, MessageSquare } from 'lucide-react';
 import { Pill } from '@/components/connect/primitives';
 import { Button } from '@/components/ui/button';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -22,7 +22,7 @@ import { ShieldCheck, Scale } from 'lucide-react';
 import { Sheet, SheetContent, SheetTitle, SheetDescription } from '@/components/ui/sheet';
 import { LibraryClausePicker } from '@/components/connect/LibraryClausePicker';
 import type { LibraryClause } from '@/data/contracts';
-import { CONTRACTS, CATEGORIES, SUBCATEGORIES, LEGAL_ENTITIES, SUPPLIERS, SUPPLIER_PROFILES, TEMPLATES, authoringErrors, authoringFindings, draftContent, draftTemplateClauses, isCommercial, newAuthoringDraft, saveDraftVersion, sendAuthoringDraft, sendDraftToLegal, validateDraftByLegal, isLegalValidated, suggestedPaymentDays, CURRENCIES, simulateAI, fmtMoney, type AuthoringDraft, type DraftClause } from '@/data/contracts';
+import { CONTRACTS, CATEGORIES, SUBCATEGORIES, LEGAL_ENTITIES, SUPPLIERS, SUPPLIER_PROFILES, TEMPLATES, REQUIRED_CLAUSE_NAMES, authoringErrors, authoringFindings, draftContent, draftTemplateClauses, isCommercial, newAuthoringDraft, saveDraftVersion, sendAuthoringDraft, sendDraftToLegal, validateDraftByLegal, isLegalValidated, suggestedPaymentDays, CURRENCIES, simulateAI, fmtMoney, type AuthoringDraft, type DraftClause } from '@/data/contracts';
 import { useRequests } from '@/components/connect/RequestContext';
 import { returnDraftToProcurement } from '@/lib/legal-review';
 
@@ -78,12 +78,15 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
   const [setupErrors, setSetupErrors] = useState<string[]>([]);
   const [legalNote, setLegalNote] = useState('');
   const [focusClause, setFocusClause] = useState('');
+  const [commenting, setCommenting] = useState('');
+  const [comment, setComment] = useState('');
   const [note, setNote] = useState('');
   const [history, setHistory] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const [findings, setFindings] = useState<ReturnType<typeof authoringFindings> | null>(null);
   const [busy, setBusy] = useState(false);
   const [customName, setCustomName] = useState('');
+  const [clauseLibraryOpen, setClauseLibraryOpen] = useState(false);
   const [confirm, setConfirm] = useState<'legal' | 'supplier' | 'procurement' | null>(null);
   const docRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (!requestId || !intake) return; const existing = drafts.find(d => d.requestId === requestId); setDraft(existing ?? newAuthoringDraft(`D-${requestId}`, intake, approvedLibrary)); }, [requestId, intake?.id]);
@@ -298,31 +301,57 @@ export function AuthoringWorkspace({ requestId, draftId, onNegotiate, initialSte
           <label className="flex items-center gap-2 rounded-md border p-3 text-sm"><input type="checkbox" checked={draft.personalData} onChange={e => update({ personalData: e.target.checked })} />The supplier will process personal data</label>
         </div>}
 
-        {step === 'clauses' && <div className="space-y-4">
-          <label className="block text-sm font-medium">Scope / deliverables<textarea rows={3} className={field} value={draft.scope} onChange={e => update({ scope: e.target.value })} /></label>
-          <ol className="space-y-2">{draft.clauses.map((c, i) => { const approved = approvedLibrary.find(a => a.id === c.id && a.contractTypes.includes(type)); const open = focusClause === c.id; return <li key={c.id} className={`rounded-md border transition ${open ? 'border-primary shadow-sm' : ''}`}>
-            <div className="flex items-center gap-2 px-3 py-2">
-              <button type="button" className="min-w-0 flex-1 truncate text-left text-sm font-medium" onClick={() => setFocusClause(open ? '' : c.id)}>{i + 1}. {c.name}</button>
-              <Pill tone={c.position === 'Custom' ? 'unfavorable' : c.position === 'Fallback' ? 'primary' : 'neutral'}>{c.position}</Pill>
-              <Button variant="ghost" size="icon" className="size-7" aria-label={`Move ${c.name} up`} disabled={i === 0} onClick={() => move(i, -1)}><ArrowUp className="size-3.5" /></Button>
-              <Button variant="ghost" size="icon" className="size-7" aria-label={`Move ${c.name} down`} disabled={i === draft.clauses.length - 1} onClick={() => move(i, 1)}><ArrowDown className="size-3.5" /></Button>
-              <Button variant="ghost" size="icon" className="size-7" aria-label={`Remove ${c.name}`} onClick={() => update({ clauses: draft.clauses.filter(d => d.id !== c.id) })}><X className="size-3.5" /></Button>
+        {step === 'clauses' && <div className="space-y-5">
+          <label className="block text-sm font-medium">Scope / deliverables<textarea rows={4} className={`${field} min-h-24 resize-y`} value={draft.scope} onChange={e => update({ scope: e.target.value })} placeholder="Describe the work, outcomes and responsibilities covered by this agreement." /></label>
+          <section aria-labelledby="clauses-heading">
+            <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+              <div><h3 id="clauses-heading" className="text-base font-semibold">Contract clauses</h3><p className="mt-1 text-sm text-muted-foreground">{draft.clauses.length} clauses · {REQUIRED_CLAUSE_NAMES[type]?.length ?? 0} required by this template</p></div>
+              <Button type="button" onClick={() => setClauseLibraryOpen(true)}><Plus className="size-4" />Add clause</Button>
             </div>
-            {open && <div className="border-t px-3 pb-3">
-              <textarea aria-label={`Edit ${c.name}`} rows={4} className={field} value={c.text} onChange={e => editClause(c.id, { text: e.target.value, position: 'Custom' })} />
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                {approved && <><Button variant="outline" size="sm" onClick={() => editClause(c.id, { text: approved.standard, position: 'Standard' })}><RotateCcw className="size-3" />Standard</Button>{approved.fallbacks.map((f, n) => <Button key={n} variant="outline" size="sm" title={f} onClick={() => editClause(c.id, { text: f, position: 'Fallback' })}>Fallback {n + 1}</Button>)}</>}
-                {c.position === 'Custom' && c.text.trim() && <Button variant="outline" size="sm" onClick={() => saveMine(c)}><Save className="size-3" />Save to my clauses</Button>}
-                <Button variant="ghost" size="sm" onClick={() => { setCommenting(c.id); setComment(''); }}><MessageSquare className="size-3" />Comment{c.comments.length ? ` (${c.comments.length})` : ''}</Button>
-              </div>
-              {c.comments.map((t, n) => <p key={n} className="mt-1 text-xs text-muted-foreground">L. Coelho: {t}</p>)}
-              {commenting === c.id && <div className="mt-2 flex gap-2"><input aria-label="Clause comment" className={`${field} mt-0`} value={comment} onChange={e => setComment(e.target.value)} /><Button size="sm" disabled={!comment.trim()} onClick={() => { editClause(c.id, { comments: [...c.comments, comment.trim()] }); setCommenting(''); }}>Add</Button></div>}
-            </div>}
-          </li>; })}</ol>
-          <details className="rounded-md border p-3"><summary className="cursor-pointer text-sm font-medium"><Plus className="mr-1 inline size-4" />Add a clause</summary>
-            <div className="mt-2"><LibraryClausePicker library={typeLibrary} mine={myClauses} onPropose={propose} clauses={draft.clauses} onUse={applyFromLibrary} title="Approved clauses" /></div>
-            <div className="mt-3 flex gap-2"><input aria-label="Custom clause name" placeholder="Or name a custom clause" className={`${field} mt-0`} value={customName} onChange={e => setCustomName(e.target.value)} /><Button variant="outline" disabled={!customName.trim()} onClick={() => { const id = `CUSTOM-${Date.now()}`; update({ clauses: [...draft.clauses, { id, name: customName.trim(), text: '', position: 'Custom', comments: [] }] }); setCustomName(''); setFocusClause(id); }}>Add</Button></div>
-          </details>
+            <p className="mb-3 rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">Required clauses stay in the agreement. You can edit their wording; contact Legal if the required set needs to change.</p>
+            <ol className="space-y-2">{draft.clauses.map((c, i) => {
+              const required = (REQUIRED_CLAUSE_NAMES[type] ?? []).includes(c.name);
+              return <li key={c.id} className="rounded-md border bg-card p-3">
+                <div className="flex items-start gap-3">
+                  <span className="pt-2 text-xs tabular-nums text-muted-foreground">{i + 1}</span>
+                  <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setFocusClause(c.id)}>
+                    <span className="flex flex-wrap items-center gap-2"><span className="font-medium">{c.name}</span>{required && <span className="inline-flex items-center gap-1 rounded-sm bg-primary-soft px-2 py-0.5 text-xs font-medium"><ShieldCheck className="size-3" />Required</span>}<Pill tone={c.position === 'Custom' ? 'unfavorable' : c.position === 'Fallback' ? 'primary' : 'neutral'}>{c.position === 'Custom' ? 'Edited' : c.position}</Pill></span>
+                    <span className="mt-1 block line-clamp-2 text-sm leading-relaxed text-muted-foreground">{c.text || 'No wording yet. Open the editor to add text.'}</span>
+                  </button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={`Move ${c.name} up`} disabled={i === 0} onClick={() => move(i, -1)}><ArrowUp className="size-4" /></Button>
+                    <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={`Move ${c.name} down`} disabled={i === draft.clauses.length - 1} onClick={() => move(i, 1)}><ArrowDown className="size-4" /></Button>
+                    <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={`Remove ${c.name}`} title={required ? 'Required by this template' : 'Remove clause'} disabled={required} onClick={() => update({ clauses: draft.clauses.filter(d => d.id !== c.id) })}><X className="size-4" /></Button>
+                  </div>
+                </div>
+              </li>;
+            })}</ol>
+          </section>
+
+          <Sheet open={!!draft.clauses.find(c => c.id === focusClause)} onOpenChange={open => { if (!open) setFocusClause(''); }}>
+            <SheetContent side="right" className="flex w-[min(760px,calc(100vw-12px))] sm:max-w-[760px] flex-col gap-0 overflow-y-auto p-0 sm:w-[min(760px,calc(100vw-24px))]">
+              {(() => { const clause = draft.clauses.find(c => c.id === focusClause); if (!clause) return null; const approved = approvedLibrary.find(a => a.id === clause.id && a.contractTypes.includes(type)); const required = (REQUIRED_CLAUSE_NAMES[type] ?? []).includes(clause.name); return <>
+                <div className="border-b px-6 py-5 pr-14"><SheetTitle>Edit clause</SheetTitle><SheetDescription className="mt-1">{clause.name}{required ? ' · Required by this template' : ''}</SheetDescription></div>
+                <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+                  {required && <p className="rounded-md border bg-muted/30 p-3 text-sm">This clause is required by the template and cannot be removed here. Contact Legal if the required set needs to change.</p>}
+                  <label className="block text-sm font-medium">Clause wording<textarea autoFocus aria-label={`Edit ${clause.name}`} rows={18} className={`${field} mt-2 min-h-[360px] resize-y p-4 text-sm leading-6`} value={clause.text} onChange={e => editClause(clause.id, { text: e.target.value, position: 'Custom' })} /></label>
+                  {approved && <div className="space-y-2"><p className="text-sm font-medium">Approved wording</p><Button type="button" variant="outline" onClick={() => editClause(clause.id, { text: approved.standard, position: 'Standard' })}><RotateCcw className="size-4" />Restore standard</Button><div className="grid gap-2">{approved.fallbacks.map((fallback, index) => <div key={index} className="rounded-md border p-3"><div className="flex items-center justify-between gap-3"><span className="text-sm font-medium">Fallback {index + 1}</span><Button type="button" size="sm" variant="outline" onClick={() => editClause(clause.id, { text: fallback, position: 'Fallback' })}>Use fallback</Button></div><p className="mt-2 text-sm leading-relaxed text-muted-foreground">{fallback}</p></div>)}</div></div>}
+                  {clause.comments.map((text, index) => <p key={index} className="rounded-md bg-muted/30 p-3 text-sm"><span className="font-medium">L. Coelho:</span> {text}</p>)}
+                  {commenting === clause.id ? <div className="flex gap-2"><Input aria-label="Clause comment" value={comment} onChange={e => setComment(e.target.value)} placeholder="Add an internal note" /><Button type="button" disabled={!comment.trim()} onClick={() => { editClause(clause.id, { comments: [...clause.comments, comment.trim()] }); setCommenting(''); setComment(''); }}>Add note</Button></div> : <Button type="button" variant="outline" onClick={() => { setCommenting(clause.id); setComment(''); }}><MessageSquare className="size-4" />Add internal note</Button>}
+                  {persona === 'Legal' && clause.position === 'Custom' && clause.text.trim() && <Button type="button" variant="outline" onClick={() => saveMine(clause)}><Save className="size-4" />Save to my clauses</Button>}
+                </div>
+                <div className="flex justify-end border-t px-6 py-4"><Button type="button" onClick={() => setFocusClause('')}>Done</Button></div>
+              </>; })()}
+            </SheetContent>
+          </Sheet>
+
+          <Sheet open={clauseLibraryOpen} onOpenChange={setClauseLibraryOpen}>
+            <SheetContent side="right" className="flex w-[min(760px,calc(100vw-12px))] sm:max-w-[760px] flex-col gap-0 overflow-y-auto p-0 sm:w-[min(760px,calc(100vw-24px))]">
+              <div className="border-b px-6 py-5 pr-14"><SheetTitle>Clause library</SheetTitle><SheetDescription className="mt-1">Search approved wording for {type} contracts. Add the standard language or an approved fallback.</SheetDescription></div>
+              <div className="flex-1 overflow-y-auto p-5"><LibraryClausePicker library={typeLibrary} mine={myClauses} onPropose={propose} clauses={draft.clauses} onUse={(clause, wording, position) => { applyFromLibrary(clause, wording, position); setClauseLibraryOpen(false); }} title="Approved clauses" /></div>
+              <div className="border-t p-4"><div className="flex gap-2"><Input aria-label="New contract-only clause name" placeholder="Name a clause for this contract" className="min-w-0" value={customName} onChange={e => setCustomName(e.target.value)} /><Button type="button" variant="outline" disabled={!customName.trim()} onClick={() => { const id = `CUSTOM-${Date.now()}`; update({ clauses: [...draft.clauses, { id, name: customName.trim(), text: '', position: 'Custom', comments: [] }] }); setCustomName(''); setClauseLibraryOpen(false); setFocusClause(id); }}>Create for this contract</Button></div><p className="mt-2 text-xs text-muted-foreground">This wording stays in this draft. You can suggest a clause for Legal review; only Legal can approve it for the shared library.</p></div>
+            </SheetContent>
+          </Sheet>
         </div>}
 
         {step === 'legal' && <div className="space-y-4">

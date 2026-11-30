@@ -612,6 +612,15 @@ export const TEMPLATE_CLAUSE_NAMES: Record<string, string[]> = {
   SaaS: ["Limitation of Liability", "Indemnification", "Payment Terms", "Termination for Convenience", "Data Protection", "Service Levels", "Auto-Renewal", "Confidentiality", "Governing Law"],
   Supply: ["Payment Terms", "Price Adjustment", "Warranties", "Insurance", "Termination for Convenience", "Governing Law"],
 };
+export const REQUIRED_CLAUSE_NAMES: Record<string, string[]> = {
+  MSA: ["Payment Terms", "Governing Law"],
+  SOW: ["Service Levels", "Governing Law"],
+  NDA: ["Confidentiality", "Governing Law"],
+  DPA: ["Data Protection", "Governing Law"],
+  SaaS: ["Payment Terms", "Data Protection", "Governing Law"],
+  Supply: ["Payment Terms", "Warranties", "Governing Law"],
+  Amendment: ["Governing Law"],
+};
 export function draftTemplateClauses(type: string, library: Clause[] = CLAUSES): DraftClause[] {
   return (TEMPLATE_CLAUSE_NAMES[type] ?? TEMPLATE_CLAUSE_NAMES['MSA'] ?? []).flatMap(name => {
     const clause = library.find(c => c.name === name);
@@ -646,6 +655,8 @@ export function authoringErrors(draft: AuthoringDraft): string[] {
   if (isCommercial(type) && draft.paymentTiers) errors.push(...paymentTierErrors(draft.paymentTiers));
   if (isCommercial(type) && (!draft.paymentDays.trim() || !Number.isInteger(Number(draft.paymentDays)) || Number(draft.paymentDays) < 1)) errors.push("Payment terms must be a positive whole number of days.");
   if (!draft.clauses.length || draft.clauses.some(c => !c.name.trim() || !c.text.trim())) errors.push("Include at least one complete clause.");
+  const requiredClauses = REQUIRED_CLAUSE_NAMES[type] ?? [];
+  for (const name of requiredClauses) if (!draft.clauses.some(c => c.name === name && c.text.trim())) errors.push(`The required ${name} clause must be included.`);
   if (draft.origin === "Supplier paper" && !draft.sourceName) errors.push("Attach the supplier's source document.");
   if (type === "SOW" && !CONTRACTS.some(c => c.id === draft.parentId && c.supplier === draft.supplier && c.type === "MSA" && ["Active", "Renewal"].includes(c.stage))) errors.push("Select an active parent MSA for this supplier.");
   if (type === "Amendment" && !CONTRACTS.some(c => c.id === draft.parentId && c.supplier === draft.supplier)) errors.push("Select the agreement this amendment will change.");
