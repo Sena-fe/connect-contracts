@@ -168,7 +168,7 @@ export function DataTable<T>({ tableId, rows, columns, rowKey, empty = 'No recor
       </li>)}</ul>
   </>;
   const columnCustomizer = viewModes?.length ? <Popover>
-    <PopoverTrigger asChild><Button variant="outline" size="default"><Columns3 className="size-4" />Customize table</Button></PopoverTrigger>
+    <PopoverTrigger asChild><Button variant="outline" size="default" className="h-11"><Columns3 className="size-4" />Customize table</Button></PopoverTrigger>
     <PopoverContent align="end" sideOffset={6} className="w-[min(23rem,calc(100vw-2rem))] p-3">
       <p className="mb-2 text-sm font-semibold">Layout</p>
       <div className="grid grid-cols-3 gap-1.5">
