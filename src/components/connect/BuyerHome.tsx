@@ -6,22 +6,21 @@ import { useRequests } from '@/components/connect/RequestContext';
 import { repositoryRows, consoleReport } from '@/data/contracts';
 
 type WorkItem = {
-  id: string; title: string; supplier: string; detail: string; href: string; label: string; tone?: 'warning' | 'neutral';
-  approvalProgress?: { status: 'In review' | 'Changes requested'; reviewers: { role: string; who: string; status: 'Pending' | 'Approved' }[] };
+  id: string; title: string; supplier: string; detail: string; href: string; label: string; tone?: 'warning' | 'neutral'; supplierFirst?: boolean;
+  progress?: { summary: string; status: string; statusTone: 'warning' | 'neutral' | 'danger'; steps: { id: string; label: string; state: 'done' | 'waiting' | 'attention' | 'danger' }[] };
 };
 
-function ApprovalProgress({ status, reviewers }: NonNullable<WorkItem['approvalProgress']>) {
-  const approved = reviewers.filter(reviewer => reviewer.status === 'Approved').length;
-  const statusTone = status === 'Changes requested'
-    ? 'bg-primary-soft text-primary'
-    : 'bg-muted text-muted-foreground';
+function WorkProgress({ summary, status, statusTone, steps }: NonNullable<WorkItem['progress']>) {
+  const statusClasses = statusTone === 'warning' ? 'bg-primary-soft text-primary' : statusTone === 'danger' ? 'bg-destructive/10 text-destructive' : 'bg-muted text-muted-foreground';
+  const stateClasses = { done: 'bg-favorable', waiting: 'bg-muted-foreground/40', attention: 'bg-primary', danger: 'bg-destructive' };
+  const accessibleSteps = steps.map(step => `${step.label}: ${step.state === 'done' ? 'complete' : step.state === 'waiting' ? 'pending' : step.state === 'attention' ? 'in progress' : 'declined'}`).join('; ');
 
-  return <span className="mt-1 inline-flex flex-wrap items-center gap-2 text-[11px]" role="group" aria-label={`DAG: ${approved} of ${reviewers.length} approved · ${status}`}>
-    <span className="inline-flex items-center gap-1" aria-hidden="true">
-      {reviewers.map(reviewer => <span key={reviewer.role} title={`${reviewer.role} · ${reviewer.who} · ${reviewer.status}`} className={`size-2 rounded-full ${reviewer.status === 'Approved' ? 'bg-favorable' : 'bg-muted-foreground/40'}`} />)}
+  return <span className="mt-1 inline-flex flex-wrap items-center gap-2 text-[11px]">
+    <span className="inline-flex items-center gap-1" role="img" aria-label={`${summary}. ${accessibleSteps}`}>
+      {steps.map(step => <span key={step.id} title={`${step.label} · ${step.state === 'done' ? 'Complete' : step.state === 'waiting' ? 'Pending' : step.state === 'attention' ? 'In progress' : 'Declined'}`} className={`size-2 rounded-full ${stateClasses[step.state]}`} />)}
     </span>
-    <span className="tabular-nums text-muted-foreground">{approved} of {reviewers.length} approved</span>
-    <span className={`rounded-full px-1.5 py-0.5 font-medium ${statusTone}`}>{status === 'Changes requested' ? 'Changes requested' : 'In DAG'}</span>
+    <span className="tabular-nums text-muted-foreground">{summary}</span>
+    <span className={`rounded-full px-1.5 py-0.5 font-medium ${statusClasses}`}>{status}</span>
   </span>;
 }
 
@@ -37,7 +36,7 @@ function WorkSection({ title, description, icon: Icon, items, empty, href, linkL
     {items.length ? <ul className="divide-y">{items.slice(0, href ? 4 : items.length).map(item => <li key={item.id}>
       <Link to={item.href as never} className="flex min-w-0 items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <span className={`size-2 shrink-0 rounded-full ${item.tone === 'warning' ? 'bg-primary' : 'bg-muted-foreground/40'}`} aria-hidden="true" />
-        <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{item.title}</span><span className="mt-0.5 block truncate text-xs text-muted-foreground">{item.supplier} · {item.detail}</span>{item.approvalProgress && <ApprovalProgress {...item.approvalProgress} />}</span>
+        <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{item.supplierFirst ? <><span>{item.supplier}</span><span className="px-1.5 text-muted-foreground" aria-hidden="true">·</span><span>{item.title}</span></> : item.title}</span><span className="mt-0.5 block truncate text-xs text-muted-foreground">{item.supplierFirst ? item.detail : `${item.supplier} · ${item.detail}`}</span>{item.progress && <WorkProgress {...item.progress} />}</span>
         <span className="shrink-0 text-xs font-medium text-muted-foreground">{item.label}</span>
         <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
       </Link>
@@ -60,18 +59,20 @@ export function BuyerHome() {
 
   const reviewItems: WorkItem[] = [
     ...ctx.drafts.filter(d => !ctx.repositoryRecords.some(r => r.id === d.id && (r.archived || r.closeOut?.status === 'Closed')) && ['In review', 'Changes proposed'].includes(d.legal?.status ?? '')).map(d => ({
-      id: `legal-${d.id}`, title: d.title || 'Untitled contract', supplier: d.supplier || 'Supplier not selected', detail: d.legal?.status === 'Changes proposed' ? 'Legal returned comments · pre-review' : 'Awaiting Legal pre-review',
+      id: `legal-${d.id}`, title: d.title || 'Untitled contract', supplier: d.supplier || 'Supplier not selected', supplierFirst: true, detail: d.legal?.status === 'Changes proposed' ? 'Legal returned comments · pre-review' : 'Legal pre-review in progress',
       href: `/contract-creation?contractId=${encodeURIComponent(d.id)}&step=authoring`, label: d.legal?.status === 'Changes proposed' ? 'Review changes' : 'Open review', tone: d.legal?.status === 'Changes proposed' ? 'warning' as const : 'neutral' as const,
     })),
     ...ctx.approvals.filter(a => ['In review', 'Changes requested'].includes(a.status)).map(a => {
       const waiting = a.reviewers.filter(r => r.status === 'Pending').map(r => r.role);
-      return { id: `dag-${a.id}`, title: a.title, supplier: a.supplier, detail: a.status === 'Changes requested' ? `DAG · ${a.events[0]?.note || 'Changes requested'}` : `DAG · waiting on ${waiting.slice(0, 2).join(', ') || 'reviewers'}${waiting.length > 2 ? ` +${waiting.length - 2}` : ''}`, href: `/approvals-signature?contractId=${encodeURIComponent(a.id)}&step=approvals`, label: a.status === 'Changes requested' ? 'Review changes' : 'Track DAG', tone: a.status === 'Changes requested' ? 'warning' as const : 'neutral' as const, approvalProgress: { status: a.status, reviewers: a.reviewers } };
+      const approved = a.reviewers.filter(reviewer => reviewer.status === 'Approved').length;
+      return { id: `dag-${a.id}`, title: a.title, supplier: a.supplier, supplierFirst: true, detail: a.status === 'Changes requested' ? `DAG · ${a.events[0]?.note || 'Changes requested'}` : `Waiting on ${waiting.slice(0, 2).join(', ') || 'reviewers'}${waiting.length > 2 ? ` +${waiting.length - 2}` : ''}`, href: `/approvals-signature?contractId=${encodeURIComponent(a.id)}&step=approvals`, label: a.status === 'Changes requested' ? 'Review changes' : 'Track DAG', tone: a.status === 'Changes requested' ? 'warning' as const : 'neutral' as const, progress: { summary: `${approved} of ${a.reviewers.length} approved`, status: a.status === 'Changes requested' ? 'Changes requested' : 'In DAG', statusTone: a.status === 'Changes requested' ? 'warning' as const : 'neutral' as const, steps: a.reviewers.map(reviewer => ({ id: reviewer.role, label: `${reviewer.role} · ${reviewer.who}`, state: reviewer.status === 'Approved' ? 'done' as const : 'waiting' as const })) } };
     }),
   ].sort((a, b) => (a.tone === 'warning' ? 0 : 1) - (b.tone === 'warning' ? 0 : 1));
 
   const signatureItems: WorkItem[] = ctx.signaturePackets.filter(p => ['Ready to send', 'Awaiting signatures'].includes(p.status)).map(p => {
     const pending = p.signers.filter(s => s.status !== 'Signed').map(s => s.name || s.side);
-    return { id: p.id, title: p.title, supplier: p.supplier, detail: p.status === 'Ready to send' ? 'Approved · packet ready to send' : `Awaiting ${pending.join(' and ') || 'signatures'}`, href: `/approvals-signature?contractId=${encodeURIComponent(p.contractId)}&step=signature`, label: p.status === 'Ready to send' ? 'Prepare' : `${p.signers.filter(s => s.status === 'Signed').length}/${p.signers.length} signed`, tone: 'neutral' };
+    const signed = p.signers.filter(s => s.status === 'Signed').length;
+    return { id: p.id, title: p.title, supplier: p.supplier, supplierFirst: true, detail: p.status === 'Ready to send' ? 'Approved · packet ready to send' : `Awaiting ${pending.join(' and ') || 'signatures'}`, href: `/approvals-signature?contractId=${encodeURIComponent(p.contractId)}&step=signature`, label: p.status === 'Ready to send' ? 'Prepare' : 'Track signatures', tone: 'neutral', progress: { summary: `${signed} of ${p.signers.length} signed`, status: p.status, statusTone: p.status === 'Ready to send' ? 'warning' as const : 'neutral' as const, steps: p.signers.map(signer => ({ id: `${p.id}-${signer.side}`, label: `${signer.side} · ${signer.name || 'Signer'}`, state: signer.status === 'Signed' ? 'done' as const : signer.status === 'Viewed' ? 'attention' as const : signer.status === 'Declined' ? 'danger' as const : 'waiting' as const })) } };
   });
 
   const renewalItems: WorkItem[] = report.deadlines.filter(d => d.kind === 'Renewal' && d.days <= 90).filter(d => {
@@ -80,7 +81,7 @@ export function BuyerHome() {
   }).sort((a, b) => a.days - b.days).map(d => {
     const renewal = ctx.renewals.find(r => r.contractId === d.contractId);
     const due = d.days < 0 ? `${Math.abs(d.days)} days overdue` : d.days === 0 ? 'Due today' : `Due in ${d.days} days`;
-    return { id: d.id, title: d.title, supplier: getRow(d.contractId)?.supplier ?? 'Supplier', detail: `${d.days < 0 ? 'Notice deadline' : 'Renewal review'} · ${d.date}`, href: `/renewals?contractId=${encodeURIComponent(d.contractId)}`, label: renewal?.status === 'Not started' || !renewal ? due : renewal.status, tone: d.days <= 30 ? 'warning' : 'neutral' };
+    return { id: d.id, title: d.title, supplier: getRow(d.contractId)?.supplier ?? 'Supplier', supplierFirst: true, detail: `${d.days < 0 ? 'Notice deadline' : 'Renewal review'} · ${d.date}`, href: `/renewals?contractId=${encodeURIComponent(d.contractId)}`, label: renewal?.status === 'Not started' || !renewal ? due : renewal.status, tone: d.days <= 30 ? 'warning' : 'neutral' };
   });
 
   return <div className="space-y-5">
