@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
-import { ArrowRight, CheckCheck, FilePlus2, PenLine, RefreshCw, Send } from 'lucide-react';
+import { ArrowRight, CheckCheck, FilePlus2, PenLine, RefreshCw, Send, Sparkles } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useRequests } from '@/components/connect/RequestContext';
@@ -12,9 +12,9 @@ type WorkItem = {
 };
 
 const DRAFT_EMPTY_STATES = [
-  { title: 'No drafts in progress', body: 'Start a contract draft here. You can save it and pick it up again anytime.', action: 'Create contract' },
-  { title: 'Your next contract starts here', body: 'There are no unfinished drafts right now. Create one when you’re ready to shape a new agreement.', action: 'Create contract' },
-  { title: 'No drafts to rescue today', body: 'All clear. When a new agreement needs a home, start its draft here.', action: 'Create contract' },
+  { title: 'No drafts. No plot twists.', body: 'For once, nothing is waiting on a redline. Your next agreement can start right here.', action: 'Start a draft' },
+  { title: 'The draft desk is spotless.', body: 'No half-finished contracts are hiding in here. When procurement calls, you know where to start.', action: 'Start a draft' },
+  { title: 'All quiet on the contract front.', body: 'No drafts need rescuing today. Start one when the next agreement lands on your desk.', action: 'Start a draft' },
 ];
 
 function WorkProgress({ summary, status, statusTone, steps }: NonNullable<WorkItem['progress']>) {
@@ -47,10 +47,16 @@ function DraftsEmptyState() {
     } catch { setChoice(Math.floor(Math.random() * DRAFT_EMPTY_STATES.length)); }
   }, []);
   const message = DRAFT_EMPTY_STATES[choice];
-  return <div className="px-5 py-6">
-    <p className="text-sm font-medium">{message.title}</p>
-    <p className="mt-1 max-w-sm text-sm text-muted-foreground">{message.body}</p>
-    <Button asChild size="sm" className="mt-4"><Link to="/contract-creation"><FilePlus2 />{message.action}</Link></Button>
+  return <div className="flex min-h-40 items-center gap-5 px-5 py-7 sm:gap-6">
+    <span aria-hidden="true" className="relative grid size-16 shrink-0 place-items-center rounded-2xl bg-primary-soft text-primary sm:size-20">
+      <FilePlus2 className="size-8 sm:size-9" strokeWidth={1.6} />
+      <Sparkles className="absolute -right-1 -top-1 size-5 rounded-full bg-card p-0.5 text-primary" />
+    </span>
+    <div className="min-w-0">
+      <p className="text-sm font-semibold">{message.title}</p>
+      <p className="mt-1 max-w-sm text-sm leading-5 text-muted-foreground">{message.body}</p>
+      <Button asChild size="sm" variant="outline" className="mt-4"><Link to="/contract-creation"><FilePlus2 />{message.action}</Link></Button>
+    </div>
   </div>;
 }
 
