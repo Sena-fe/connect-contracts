@@ -26,6 +26,11 @@ jobs:
         with:
           ref: v2
           path: v2-source
+      - uses: actions/checkout@v4
+        with:
+          repository: Sena-fe/connect-contracts
+          ref: preview/legal-supplier-review
+          path: preview-source
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
@@ -55,6 +60,19 @@ jobs:
           cp dist/client/_shell.html ../site/v2/index.html
           cp dist/client/_shell.html ../site/v2/404.html
         working-directory: v2-source
+      - run: bun install --frozen-lockfile
+        working-directory: preview-source
+      - run: bun run build
+        working-directory: preview-source
+        env:
+          GITHUB_PAGES: "true"
+          GITHUB_PAGES_BASE: "/connect-contracts/preview/legal-supplier-review/"
+      - run: |
+          mkdir -p ../site/preview/legal-supplier-review
+          cp -R dist/client/. ../site/preview/legal-supplier-review/
+          cp dist/client/_shell.html ../site/preview/legal-supplier-review/index.html
+          cp dist/client/_shell.html ../site/preview/legal-supplier-review/404.html
+        working-directory: preview-source
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
