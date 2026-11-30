@@ -947,7 +947,7 @@ export function simulateSignatureAction(packet:SignaturePacket,side:string,actio
   return executed?signatureEvent(recorded,'Connect','Execution complete · demo only','Both authorised signers signed the locked copy. No legally binding signature was created.'):recorded;
 }
 export function voidSignaturePacket(packet:SignaturePacket,reason:string):SignaturePacket {
-  if(!['Ready to send','Awaiting signatures','Declined'].includes(packet.status)||!reason.trim())return packet;
+  if(!['Ready to send','Awaiting signatures','Declined'].includes(packet.status)||packet.signers.some(s=>s.status==='Signed')||!reason.trim())return packet;
   return signatureEvent({...packet,status:'Voided'},packet.owner,'Envelope voided · simulated',reason.trim());
 }
 export function remindSignaturePacket(packet:SignaturePacket):SignaturePacket {
@@ -976,6 +976,8 @@ export interface RepositoryAmendment { id:string; title:string; reason:string; e
 export interface RepositoryState {
   id:string; owner:string; businessUnit:string; costCenter:string; confidentiality:'Internal'|'Confidential'; tags:string; notes:string;
   archived:boolean; archiveReason:string; files:RepositoryFile[]; amendments:RepositoryAmendment[]; activity:string[];
+  workflowWithdrawal?: { at:string; reason:string };
+  withdrawalReview?: { at:string; reason:string };
   changes?: ContractChange[];
   renewalActivations?: RenewalActivation[];
   closeOut?: CloseOutRecord;
@@ -1002,7 +1004,9 @@ export function repositoryRows(drafts:AuthoringDraft[],approvals:ApprovalRecord[
       return {...current,...terms,stage:nextStage,version,contract:current.contract?{...current.contract,...terms,stage:nextStage,version,amendments:current.contract.amendments+(change.kind==='Amendment'?1:0)}:null};
     },row);
     const state = records.find(s => s.id === row.id);
-    return state?.closeOut?.status === 'Closed' || state?.archived && state.archiveReason.startsWith('Closed out') ? {...updated, stage:'Closed', contract:updated.contract ? {...updated.contract,stage:'Closed'} : null} : updated;
+    if(state?.closeOut?.status === 'Closed' || state?.archived && state.archiveReason.startsWith('Closed out')) return {...updated, stage:'Closed', contract:updated.contract ? {...updated.contract,stage:'Closed'} : null};
+    if(state?.workflowWithdrawal && ['Approval','Signature'].includes(updated.stage)) return {...updated,stage:'Negotiation',contract:updated.contract?{...updated.contract,stage:'Negotiation'}:null};
+    return updated;
   });
 }
 export function newRepositoryState(row:RepositoryRow):RepositoryState {
@@ -1023,6 +1027,14 @@ export function repositoryMetadataErrors(state:RepositoryState):string[] {return
 export function archiveRepository(state:RepositoryState,reason:string):RepositoryState {
   if(!state.archived&&!reason.trim())return state;
   return {...state,archived:!state.archived,archiveReason:state.archived?'':reason.trim(),activity:[state.archived?'Record restored':`Record archived · ${reason.trim()}`,...state.activity]};
+}
+export function withdrawRepositoryWorkflow(state:RepositoryState,reason:string):RepositoryState {
+  if(state.archived||state.workflowWithdrawal||!reason.trim())return state;
+  return {...state,workflowWithdrawal:{at:DEMO_AS_OF,reason:reason.trim()},activity:[`Withdrawn from workflow · ${reason.trim()}`,...state.activity]};
+}
+export function requestWithdrawalReview(state:RepositoryState,reason:string):RepositoryState {
+  if(state.archived||!reason.trim())return state;
+  return {...state,withdrawalReview:{at:DEMO_AS_OF,reason:reason.trim()},activity:[`Legal and Procurement review requested · ${reason.trim()}`,...state.activity]};
 }
 export function repositoryAmendmentErrors(row:RepositoryRow,amendment:RepositoryAmendment):string[] {
   return [...(!['Active','Renewal'].includes(row.stage)?['Amendments require an active executed agreement.']:[]),...(!amendment.title.trim()||!amendment.reason.trim()?['Enter an amendment title and change summary.']:[]),...(!/^\d{4}-\d{2}-\d{2}$/.test(amendment.effectiveDate)||!Number.isFinite(Date.parse(amendment.effectiveDate))||amendment.effectiveDate<row.start||amendment.effectiveDate>row.end?['The proposed date must be within the agreement term.']:[])];

@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { clausesQuery, persistClause } from "@/lib/clauses-db";
 import { applyContractChange, type ContractChange } from '@/lib/contract-changes';
 import { activateRenewal as applyRenewal, renewalState } from '@/lib/renewal-workspace';
-import { repositoryRows, CONTRACTS, DEMO_AS_OF } from '@/data/contracts';
+import { repositoryRows, CONTRACTS, DEMO_AS_OF, voidSignaturePacket, withdrawRepositoryWorkflow, requestWithdrawalReview, newRepositoryState } from '@/data/contracts';
 import type { PriceAdjustment } from '@/lib/lifecycle-gaps';
 import { closeContractRecord, closeOutState, isClosedContract } from '@/lib/close-out';
 import { obligationsFromExecution } from '@/lib/execution-obligations';
@@ -69,6 +69,9 @@ const RequestContext = createContext<{
   saveRequest: (request: DemoRequest) => void;
   drafts: AuthoringDraft[];
   saveDraft: (draft: AuthoringDraft) => void;
+  permanentlyDeleteArchivedDraft: (id: string) => boolean;
+  withdrawContractWorkflow: (id: string, reason: string) => 'withdrawn' | 'signed' | 'unavailable';
+  requestSignedWithdrawalReview: (id: string, reason: string) => boolean;
   prices: MaterialPrice[];
   editions: PriceSheetEdition[];
   saveEdition: (e: PriceSheetEdition) => void;
@@ -279,6 +282,35 @@ export function RequestProvider({ children }: { children: ReactNode }) {
       applicability: `Materials and services under ${draft.id}`, dueDate: draft.end,
     }]);
   };
+  const permanentlyDeleteArchivedDraft = (id: string) => {
+    const draft = drafts.find(d => d.id === id);
+    const record = repositoryRecords.find(r => r.id === id);
+    if (!draft || draft.status !== 'Draft' || !record?.archived) return false;
+    setDrafts(current => current.filter(d => d.id !== id));
+    setRepositoryRecords(current => current.filter(r => r.id !== id));
+    setPriceSheets(current => current.filter(sheet => sheet.contractId !== id));
+    return true;
+  };
+  const withdrawContractWorkflow = (id: string, reason: string) => {
+    const rows = repositoryRows(drafts, approvals, signaturePackets, negotiations, repositoryRecords);
+    const row = rows.find(r => r.id === id);
+    if (!row || !['Approval', 'Signature'].includes(row.stage) || !reason.trim()) return 'unavailable' as const;
+    const packet = signaturePackets.filter(p => p.contractId === id && p.status !== 'Voided').at(-1);
+    if (packet?.signers.some(s => s.status === 'Signed')) return 'signed' as const;
+    if (packet) saveSignaturePacket(voidSignaturePacket(packet, reason));
+    const state = repositoryRecords.find(r => r.id === id) ?? newRepositoryState(row);
+    saveRepositoryRecord(withdrawRepositoryWorkflow(state, reason));
+    return 'withdrawn' as const;
+  };
+  const requestSignedWithdrawalReview = (id: string, reason: string) => {
+    const rows = repositoryRows(drafts, approvals, signaturePackets, negotiations, repositoryRecords);
+    const row = rows.find(r => r.id === id);
+    const hasSigned = signaturePackets.some(p => p.contractId === id && p.signers.some(s => s.status === 'Signed'));
+    if (!row || row.stage !== 'Signature' || !hasSigned) return false;
+    const state = repositoryRecords.find(r => r.id === id) ?? newRepositoryState(row);
+    saveRepositoryRecord(requestWithdrawalReview(state, reason));
+    return true;
+  };
   const saveRequest = (request: DemoRequest) =>
     setRequests((current) =>
       current.some((r) => r.id === request.id)
@@ -352,6 +384,9 @@ export function RequestProvider({ children }: { children: ReactNode }) {
         saveRequest,
         drafts,
         saveDraft,
+        permanentlyDeleteArchivedDraft,
+        withdrawContractWorkflow,
+        requestSignedWithdrawalReview,
         prices,
         editions,
         saveEdition,

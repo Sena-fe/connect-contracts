@@ -5,6 +5,7 @@ export type ChangeTerms = Pick<Contract, 'title' | 'value' | 'start' | 'end' | '
 export interface ContractChange {
   id: string; contractId: string; kind: 'Amendment' | 'Termination'; status: 'Draft' | 'In review' | 'Approved' | 'Applied' | 'Cancelled';
   title: string; reason: string; effectiveDate: string; baseVersion: number;
+  noticeLetter?: string;
   before: ChangeTerms; terms: ChangeTerms; obligations: ObligationRecord[]; baselineObligations: ObligationRecord[];
   legalApproved: boolean; procurementApproved: boolean; signed: boolean;
   noticeDate: string; noticeReference: string; noticeWaiver: boolean;
@@ -17,15 +18,16 @@ export function changeTerms(row: RepositoryRow): ChangeTerms {
 export function newContractChange(row: RepositoryRow, obligations: ObligationRecord[], id: string, kind: ContractChange['kind']): ContractChange {
   const terms = changeTerms(row);
   const scoped = obligations.filter(o => o.contract.id === row.id);
-  return { id, contractId: row.id, kind, status: 'Draft', title: `${kind} · ${row.id}`, reason: '', effectiveDate: DEMO_AS_OF, baseVersion: row.version, before: terms, terms: { ...terms }, obligations: structuredClone(scoped), baselineObligations: structuredClone(scoped), legalApproved: false, procurementApproved: false, signed: false, noticeDate: DEMO_AS_OF, noticeReference: '', noticeWaiver: false, events: [] };
+  const noticeLetter = kind === 'Termination' ? `Subject: Notice of termination · ${row.title}\n\nTo: ${row.supplier}\nContract: ${row.id}\n\nConnect gives notice of termination under the applicable contract clause. Proposed effective date: ${DEMO_AS_OF}.\n\nGrounds and clause reference: [Legal to confirm]\nNotice period and jurisdiction: [Legal to confirm]\nTransition, open commitments and return of data/assets: [Procurement and Legal to confirm]\n\nThis is an illustrative draft for internal review only. It is not approved for issue.` : undefined;
+  return { id, contractId: row.id, kind, status: 'Draft', title: `${kind} · ${row.id}`, reason: '', effectiveDate: DEMO_AS_OF, baseVersion: row.version, ...(noticeLetter ? { noticeLetter } : {}), before: terms, terms: { ...terms }, obligations: structuredClone(scoped), baselineObligations: structuredClone(scoped), legalApproved: false, procurementApproved: false, signed: false, noticeDate: '', noticeReference: '', noticeWaiver: false, events: [] };
 }
 const dateValid = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
 export function changeErrors(change: ContractChange, row: RepositoryRow): string[] {
   const errors: string[] = [];
-  if (change.contractId !== row.id || !['Active', 'Renewal'].includes(row.stage)) errors.push('Select an active or renewing agreement.');
+  if (change.contractId !== row.id || !['Active', 'Renewal'].includes(row.stage) && !(change.kind === 'Termination' && row.stage === 'Expired')) errors.push('Select an active or expired agreement for termination, or an active agreement for amendment.');
   if (change.baseVersion !== row.version) errors.push('The contract has changed. Cancel this proposal and create a fresh one.');
   if (!change.title.trim() || !change.reason.trim()) errors.push('Enter a title and reason for the change.');
-  if (!dateValid(change.effectiveDate) || change.effectiveDate < row.start || change.effectiveDate > row.end) errors.push('The effective date must fall within the current contract term.');
+  if (!dateValid(change.effectiveDate) || change.kind === 'Amendment' && (change.effectiveDate < row.start || change.effectiveDate > row.end) || change.kind === 'Termination' && row.stage === 'Expired' && change.effectiveDate < DEMO_AS_OF || change.kind === 'Termination' && row.stage !== 'Expired' && (change.effectiveDate < row.start || change.effectiveDate > row.end)) errors.push(change.kind === 'Termination' && row.stage === 'Expired' ? 'Choose a valid proposed effective date on or after the demo date.' : 'The effective date must fall within the current contract term.');
   if (change.kind === 'Amendment') {
     const t = change.terms;
     if (!t.title.trim() || !t.law.trim() || !t.liabilityCap.trim()) errors.push('Contract title, governing law and liability cap are required.');
@@ -39,9 +41,12 @@ export function changeErrors(change: ContractChange, row: RepositoryRow): string
     })) errors.push('Each open obligation needs an owner, reviewer, source clause and valid due date within the proposed term.');
     if (JSON.stringify(change.before) === JSON.stringify(t) && !change.obligations.some(o => o.events[0]?.action === 'Amendment proposal')) errors.push('Change at least one term or obligation before review.');
   } else {
-    if (!change.noticeReference.trim() || !dateValid(change.noticeDate) || change.noticeDate > change.effectiveDate || change.noticeDate > DEMO_AS_OF) errors.push('Record a valid notice date and delivery reference. No notice is actually sent.');
-    const noticeDays = (Date.parse(change.effectiveDate) - Date.parse(change.noticeDate)) / 86400000;
-    if (noticeDays < (row.contract?.terminationNoticeDays ?? 90) && !change.noticeWaiver) errors.push('The contractual notice period is not met. Request a Legal-approved notice exception.');
+    if (!change.noticeLetter?.trim()) errors.push('Prepare the notice letter draft for Legal review.');
+    if (change.status === 'Approved') {
+      if (!change.noticeReference.trim() || !dateValid(change.noticeDate) || change.noticeDate > change.effectiveDate || change.noticeDate > DEMO_AS_OF) errors.push('Record a valid notice issue date and delivery reference before applying. No notice is actually sent.');
+      const noticeDays = dateValid(change.noticeDate) ? (Date.parse(change.effectiveDate) - Date.parse(change.noticeDate)) / 86400000 : 0;
+      if (row.stage !== 'Expired' && noticeDays < (row.contract?.terminationNoticeDays ?? 90) && !change.noticeWaiver) errors.push('The contractual notice period is not met. Request a Legal-approved notice exception.');
+    }
   }
   return errors;
 }
@@ -61,6 +66,11 @@ export function transitionContractChange(change: ContractChange, row: Repository
 }
 export function applyContractChange(change: ContractChange, row: RepositoryRow, state: RepositoryState, currentObligations: ObligationRecord[]): { state: RepositoryState; obligations: ObligationRecord[] } | null {
   if (state.archived || change.status !== 'Approved' || !change.legalApproved || !change.procurementApproved || change.kind === 'Amendment' && !change.signed || change.effectiveDate > DEMO_AS_OF || changeErrors(change, row).length) return null;
+  if (change.kind === 'Termination') {
+    if (!change.noticeReference.trim() || !dateValid(change.noticeDate) || change.noticeDate > DEMO_AS_OF || change.noticeDate > change.effectiveDate) return null;
+    const noticeDays = (Date.parse(change.effectiveDate) - Date.parse(change.noticeDate)) / 86400000;
+    if (row.stage !== 'Expired' && noticeDays < (row.contract?.terminationNoticeDays ?? 90) && !change.noticeWaiver) return null;
+  }
   // Do not overwrite evidence or ownership updates made after the review copy was submitted.
   if (change.kind === 'Amendment' && JSON.stringify(currentObligations.filter(o=>o.contract.id===row.id).slice().sort((a,b)=>a.id.localeCompare(b.id))) !== JSON.stringify(change.baselineObligations.slice().sort((a,b)=>a.id.localeCompare(b.id)))) return null;
   const applied = event({ ...change, status: 'Applied' }, change.kind === 'Termination' ? 'Contract terminated · simulated' : 'Amendment activated · simulated', `Effective ${change.effectiveDate} · v${row.version + 1}`);

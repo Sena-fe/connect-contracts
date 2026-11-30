@@ -2,7 +2,9 @@ import { usePersona } from "@/components/connect/PersonaContext";
 import { rowsForPersona, supplierSharedContracts, SUPPLIER_ORG } from "@/lib/personas";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { Building2, CalendarDays, CalendarRange, ChevronDown, ChevronLeft, ChevronRight, Download, FileText, Kanban, LayoutGrid, Search, RotateCcw, Table2 } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { toast } from "sonner";
+import { Archive, ArrowUpRight, Building2, CalendarDays, CalendarRange, ChevronDown, ChevronLeft, ChevronRight, Copy, Download, Ellipsis, FilePenLine, FileText, Kanban, LayoutGrid, RotateCcw, Search, Table2, Trash2, Undo2 } from "lucide-react";
 import { PageHeader, Pill } from "@/components/connect/primitives";
 import { DataTable, type TableViewMode } from "@/components/connect/DataTable";
 import { Button } from "@/components/ui/button";
@@ -19,6 +21,10 @@ import {
   type RepositoryRow,
   type SignaturePacket,
   SUPPLIER_PROFILES,
+  newAuthoringDraft,
+  draftTemplateClauses,
+  TEMPLATES,
+  archiveRepository,
 } from "@/data/contracts";
 import { canAct } from "@/lib/personas";
 import { useRequests } from "@/components/connect/RequestContext";
@@ -28,6 +34,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { TreeMultiSelect, type TreeSelectGroup } from "@/components/connect/TreeMultiSelect";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { useConfirm } from "@/components/connect/workspaces/ExecutionKit";
 const columns = [
   "type",
   "start",
@@ -108,8 +115,10 @@ function RepositoryProgressCell({ row, draft, approval, packet, canRenew, suppli
   </Tooltip>;
   const actualStatus = workflowStatusFor(row);
   const pillTone = actualStatus === "Active" ? "favorable" : actualStatus === "Expired" ? "unfavorable" : actualStatus === "On DAG" ? "primary" : "neutral";
+  if (row.stage === "Terminated") return <Pill tone="neutral">Terminated</Pill>;
+  if (row.stage === "Closed") return <Pill tone="neutral">Closed</Pill>;
   if (actualStatus === "Active") return <Pill tone="favorable">Active</Pill>;
-  if (actualStatus === "Expired") return <div className="min-w-28"><Pill tone="unfavorable">Expired</Pill>{canRenew && <div className="mt-1 flex gap-2 text-[11px]"><Link to="/renewals" search={{ contractId: row.id }} className="text-primary hover:underline">Renew</Link><Link to="/close-out/$id" params={{ id: row.id }} className="text-muted-foreground hover:text-foreground hover:underline">Terminate</Link></div>}</div>;
+  if (actualStatus === "Expired") return <div className="min-w-28"><Pill tone="unfavorable">Expired</Pill>{canRenew && <div className="mt-1 flex gap-2 text-[11px]"><Link to="/renewals" search={{ contractId: row.id }} className="text-primary hover:underline">Renew</Link><Link to="/amendments" search={{ contractId: row.id }} className="text-muted-foreground hover:text-foreground hover:underline">Terminate</Link></div>}</div>;
   let steps: { name: string; detail: string; complete: boolean; returned?: boolean }[] = [];
   if (actualStatus === "On Draft") {
     const terms = draft ?? row.contract;
@@ -175,7 +184,9 @@ function excelFile(files: { name: string; content: string }[]) {
 }
 export function RepositoryWorkspace() {
   const ctx = useRequests(); const { drafts, approvals, signaturePackets, negotiations, repositoryRecords } = ctx;
-  const [quick, setQuick] = useState<"All" | "Owned" | "Expired" | "Approval" | "Signature">("All"); const { persona } = usePersona();
+  const navigate = useNavigate();
+  const [confirm, ask] = useConfirm();
+  const [quick, setQuick] = useState<"All" | "Owned" | "Expired" | "Approval" | "Signature" | "Archived">("All"); const { persona } = usePersona();
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [supplierProfileName, setSupplierProfileName] = useState<string | null>(null);
   const [repositoryView, setRepositoryView] = useState<RepositoryView>("table");
@@ -219,6 +230,8 @@ export function RepositoryWorkspace() {
       businessUnit: record.businessUnit,
       tags: record.tags,
       archived: record.archived,
+      workflowWithdrawal: record.workflowWithdrawal,
+      withdrawalReview: record.withdrawalReview,
       notes: record.notes,
       waiting: waitingForRow(row, ctx),
       fileNames: record.files.flatMap((f) => f.revisions.map((v) => v.name)).join(" "),
@@ -234,7 +247,7 @@ export function RepositoryWorkspace() {
   const filtered = rows
     .filter(
       (c) =>
-        (quick === "All" || (quick === "Approval" ? c.workflowStatus === "On DAG" : quick === "Signature" ? c.workflowStatus === "On Signature" : quick === "Owned" ? c.owner === "L. Coelho" : quick === "Expired" ? c.workflowStatus === "Expired" : true)) &&
+        (quick === "Archived" ? c.archived : !c.archived && (quick === "All" || (quick === "Approval" ? c.workflowStatus === "On DAG" : quick === "Signature" ? c.workflowStatus === "On Signature" : quick === "Owned" ? c.owner === "L. Coelho" : quick === "Expired" ? c.workflowStatus === "Expired" : true))) &&
         (!categorySelection.length || categorySelection.includes(`group:${c.category}`) || categorySelection.includes(`item:${c.category}:${c.subcategory}`)) &&
         (!zoneSelection.length || zoneSelection.includes(`group:${c.zone}`) || zoneSelection.includes(`item:${c.zone}:${c.country}`)) &&
         `${c.id} ${c.title} ${c.supplier} ${c.legalEntity} ${c.contract?.purchaseOrder ?? ""} ${c.contract?.sourcingEvent ?? ""} ${c.tags} ${c.notes} ${c.fileNames} ${c.draft?.clauses.map((v) => v.text).join(" ") ?? ""} ${c.contract?.law ?? ""} ${c.contract?.liabilityCap ?? ""}`
@@ -297,6 +310,83 @@ export function RepositoryWorkspace() {
   };
   const formatShortDate = (value: string) => value ? new Date(`${value}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "No date set";
   const openRecord = (row: Row) => openPreview(row.id);
+  const editDraft = (id: string, step: "authoring" | "negotiation" = "authoring") => navigate({ to: "/contract-creation", search: { contractId: id, step } });
+  const duplicateContract = (row: Row) => {
+    const id = `D-${Date.now().toString(36).toUpperCase()}`;
+    const base = newAuthoringDraft(id);
+    const templateId = TEMPLATES.find((template) => template.type === row.type)?.id ?? base.templateId;
+    const sourcePacket = signaturePackets.filter((packet) => packet.contractId === row.id && packet.status !== "Voided").at(-1);
+    const clauses = row.draft?.clauses ?? (sourcePacket?.document.length ? sourcePacket.document.map((clause) => ({ id: clause.id, name: clause.name, text: clause.text, position: "Custom" as const, comments: [] })) : draftTemplateClauses(row.type, ctx.library));
+    const copied = {
+      ...base,
+      title: `${row.title} (Copy)`,
+      templateId,
+      supplier: row.supplier,
+      entity: row.legalEntity,
+      parentId: row.draft?.parentId ?? row.contract?.parentId ?? "",
+      origin: row.draft?.origin ?? row.contract?.documentOrigin ?? "Buyer template",
+      sourceName: "",
+      value: String(row.value),
+      start: row.start,
+      end: row.end,
+      law: row.draft?.law ?? row.contract?.law ?? base.law,
+      paymentDays: String(row.draft?.paymentDays ?? row.contract?.paymentTerms ?? base.paymentDays),
+      scope: row.draft?.scope ?? `New agreement based on ${row.title}. Review and update the scope before saving.`,
+      personalData: row.draft?.personalData ?? row.contract?.gdpr ?? base.personalData,
+      currency: row.draft?.currency ?? row.contract?.currency ?? "USD",
+      clauses: structuredClone(clauses),
+      ...(row.draft?.paymentTiers ? { paymentTiers: structuredClone(row.draft.paymentTiers) } : {}),
+      status: "Draft" as const,
+      requestId: null,
+      owner: row.owner,
+      versions: [],
+      activity: [`Created as a new copy of ${row.id}; approvals, signatures and history reset`],
+    };
+    ctx.saveDraft(copied);
+    toast.success("New draft created with commercial terms and clauses copied");
+    editDraft(id);
+  };
+  const archiveDraft = (row: Row) => {
+    const state = repositoryRecords.find((record) => record.id === row.id) ?? newRepositoryState(row);
+    ctx.saveRepositoryRecord(archiveRepository(state, "Archived from Contracts by Buyer"));
+    toast.success("Record archived · restore it from the Archived filter");
+  };
+  const permanentlyDeleteDraft = (row: Row) => {
+    if (!ctx.permanentlyDeleteArchivedDraft(row.id)) toast.error("Only an archived draft can be permanently deleted.");
+    else toast.success("Archived draft permanently deleted from this demo session");
+  };
+  const withdrawWorkflow = (row: Row) => {
+    const result = ctx.withdrawContractWorkflow(row.id, "Withdrawn by Buyer from Contracts");
+    if (result === "signed") toast.error("A signer has already signed. Direct withdrawal is blocked; route this to Legal and Procurement.");
+    else if (result === "withdrawn") toast.success("Workflow withdrawn · approval and signature history retained");
+    else toast.error("This contract can no longer be withdrawn from its current stage.");
+  };
+  const requestSignedWithdrawalReview = (row: Row) => {
+    if (ctx.requestSignedWithdrawalReview(row.id, "Direct withdrawal blocked after a signer signed; Legal and Procurement review requested")) toast.success("Legal and Procurement review flagged · signatures remain unchanged");
+    else toast.error("Could not request review for this signature packet.");
+  };
+  const repositoryActions = (row: Row) => {
+    const isDraft = ["On Draft"].includes(row.workflowStatus);
+    const inReview = ["On DAG", "On Signature"].includes(row.workflowStatus);
+    const hasSigned = signaturePackets.some((packet) => packet.contractId === row.id && packet.signers.some((signer) => signer.status === "Signed"));
+    const action = (label: string, icon: React.ReactNode, run: () => void, disabled = false) => <Tooltip key={label}><TooltipTrigger asChild><span><Button type="button" variant="ghost" size="icon" aria-label={label} title={label} disabled={disabled} onClick={run} className="size-8"><span aria-hidden>{icon}</span></Button></span></TooltipTrigger><TooltipContent>{label}</TooltipContent></Tooltip>;
+    return <TooltipProvider delayDuration={350}><div className="flex items-center justify-end gap-0.5" onClick={(event) => event.stopPropagation()}>
+      {action("Open contract", <ArrowUpRight className="size-4"/>, () => openRecord(row))}
+      {!row.archived && action("Duplicate as a new draft", <Copy className="size-4"/>, () => duplicateContract(row))}
+      {isDraft && !row.archived && action(row.draft ? "Continue draft" : "Open draft", <FilePenLine className="size-4"/>, () => editDraft(row.id, row.draft?.status === "Negotiation" ? "negotiation" : "authoring"))}
+      {isDraft && !row.archived && (row.draft || row.workflowWithdrawal) && action(row.workflowWithdrawal ? "Archive withdrawn contract" : "Archive draft", <Archive className="size-4"/>, () => ask({ title: row.workflowWithdrawal ? "Archive this withdrawn contract?" : "Archive this draft?", description: "The record will leave the active workflow and stay in the repository. You can restore it later; only drafts can be permanently deleted.", confirm: "Archive record", run: () => archiveDraft(row) }))}
+      {isDraft && row.archived && row.draft?.status === "Draft" && action("Permanently delete archived draft", <Trash2 className="size-4"/>, () => ask({ title: "Permanently delete this draft?", description: "This removes the archived draft and its session data. This action cannot be undone.", confirm: "Delete permanently", destructive: true, run: () => permanentlyDeleteDraft(row) }))}
+      {isDraft && row.archived && action("Restore archived record", <RotateCcw className="size-4"/>, () => { const state = repositoryRecords.find((record) => record.id === row.id); if (state) { ctx.saveRepositoryRecord(archiveRepository(state, "")); toast.success("Record restored to the Contracts repository"); } })}
+      {inReview && action(hasSigned ? row.withdrawalReview ? "Legal and Procurement review requested" : "Request Legal and Procurement review" : "Withdraw from workflow", <Undo2 className="size-4"/>, () => hasSigned
+        ? ask({ title: "Route for Legal and Procurement review?", description: "A signer has already signed, so direct withdrawal is blocked. This records a review request in the contract activity; signatures stay unchanged and no message is sent.", confirm: "Request review", run: () => requestSignedWithdrawalReview(row) })
+        : ask({ title: "Withdraw this contract from workflow?", description: "The workflow will stop and remain in history. No notice or email will be sent. You can archive the record after withdrawal.", confirm: "Withdraw from workflow", destructive: true, run: () => withdrawWorkflow(row) }), hasSigned && Boolean(row.withdrawalReview))}
+      {row.workflowStatus === "Active" && action("Start an amendment", <FilePenLine className="size-4"/>, () => navigate({ to: "/amendments", search: { contractId: row.id } }))}
+      {row.workflowStatus === "Expired" && !["Terminated", "Closed"].includes(row.stage) && <>
+        {action("Start renewal", <RotateCcw className="size-4"/>, () => navigate({ to: "/renewals", search: { contractId: row.id } }))}
+      </>}
+      {!row.archived && ["Active", "Renewal", "Expired"].includes(row.stage) && <Popover><PopoverTrigger asChild><Button type="button" variant="ghost" size="icon" aria-label="More contract actions" title="More contract actions" className="size-8"><Ellipsis className="size-4"/></Button></PopoverTrigger><PopoverContent align="end" className="w-48 p-1"><button type="button" onClick={() => navigate({ to: "/amendments", search: { contractId: row.id } })} className="w-full rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted">Request termination</button></PopoverContent></Popover>}
+    </div></TooltipProvider>;
+  };
   const recordCard = (row: Row) => <button key={row.id} type="button" onClick={() => openRecord(row)} className="w-full rounded-sm border bg-card p-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
     <span className="block text-[10px] font-semibold tracking-wide text-muted-foreground">{row.id}</span>
     <span className="block truncate text-sm font-medium">{row.title}</span>
@@ -394,7 +484,7 @@ export function RepositoryWorkspace() {
         }
       />
       <div className="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="Quick filters">
-        {([["All", "All"], ["Owned", "Owned by me"], ["Approval", "On DAG"], ["Signature", "On Signature"], ["Expired", "Expired"]] as const).map(([k, l]) => (
+        {([["All", "All"], ["Owned", "Owned by me"], ["Approval", "On DAG"], ["Signature", "On Signature"], ["Expired", "Expired"], ["Archived", "Archived"]] as const).map(([k, l]) => (
           <button key={k} type="button" aria-pressed={quick === k} onClick={() => setQuick(k)} className={`rounded-full border px-3 py-1 text-xs font-medium ${quick === k ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:bg-muted"}`}>{l}</button>
         ))}
         {(quick === "Approval" || quick === "Signature") && persona !== "Supplier" && <Link to="/approvals-signature" className="ml-auto text-xs font-medium text-primary hover:underline">Open approve & sign workspace →</Link>}
@@ -438,6 +528,7 @@ export function RepositoryWorkspace() {
             return String(value ?? "Not set");
           },
         })),
+        { id: "actions", header: "Actions", locked: true, className: "w-40 min-w-40", cell: (c: Row) => repositoryActions(c) },
       ]} />
       <Sheet open={previewId !== null} onOpenChange={(open) => { if (!open) setPreviewId(null); }}>
         <SheetContent side="right" className="w-full gap-0 overflow-y-auto p-0 sm:max-w-2xl">
@@ -464,6 +555,7 @@ export function RepositoryWorkspace() {
           })()}
         </SheetContent>
       </Sheet>
+      {confirm}
       </div>
     </>
   );
