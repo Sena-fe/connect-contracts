@@ -86,8 +86,8 @@ function ColumnMenu<T>({ column, rows, active, onFilter, onSort }: { column: Col
   </Popover>;
 }
 
-export function DataTable<T>({ tableId, rows, columns, rowKey, empty = 'No records match your filters.', pageSize, rowClassName, toolbar, enableHeaderFilters = false, onRowClick, onRowOpen, sortResetKey }: {
-  tableId: string; rows: T[]; columns: Column<T>[]; rowKey: (row: T) => string; empty?: string; pageSize?: number; rowClassName?: (row: T) => string; toolbar?: ReactNode;
+export function DataTable<T>({ tableId, rows, columns, rowKey, empty = 'No records match your filters.', pageSize, rowClassName, toolbar, hideTableMeta = false, enableHeaderFilters = false, onRowClick, onRowOpen, sortResetKey }: {
+  tableId: string; rows: T[]; columns: Column<T>[]; rowKey: (row: T) => string; empty?: string; pageSize?: number; rowClassName?: (row: T) => string; toolbar?: ReactNode | ((columnCustomizer: ReactNode) => ReactNode); hideTableMeta?: boolean;
   enableHeaderFilters?: boolean; onRowClick?: (row: T) => void; onRowOpen?: (row: T) => void; sortResetKey?: string;
 }) {
   const columnKey = columns.map(c => c.id).join('|');
@@ -157,20 +157,23 @@ export function DataTable<T>({ tableId, rows, columns, rowKey, empty = 'No recor
     onDragEnd: () => setDrag(null),
   });
 
+  const columnCustomizer = <Popover><PopoverTrigger asChild><Button variant="outline" size="default"><Columns3 className="size-4" />Customize columns</Button></PopoverTrigger>
+    <PopoverContent align="end" className="w-64 p-2">
+      <div className="mb-1 flex items-center justify-between px-1"><span className="text-xs font-medium text-muted-foreground">Choose and reorder columns. Saved automatically.</span><Button variant="ghost" size="icon" className="size-7" aria-label="Reset columns" title="Reset columns" onClick={() => setLayout(initial(columns))}><RotateCcw className="size-3.5" /></Button></div>
+      <ul>{ordered.map(c => <li key={c.id} {...dragProps(c.id)} className={`flex cursor-grab items-center gap-2 rounded px-1 py-1.5 text-sm hover:bg-muted ${drag === c.id ? 'opacity-40' : ''}`}>
+        <GripVertical className="size-4 text-muted-foreground" />
+        <label className="flex flex-1 items-center gap-2"><input type="checkbox" disabled={c.locked} checked={!layout.hidden.includes(c.id)} onChange={e => setLayout({ ...layout, hidden: e.target.checked ? layout.hidden.filter(h => h !== c.id) : [...layout.hidden, c.id] })} />{c.header || 'Actions'}</label>
+      </li>)}</ul>
+    </PopoverContent>
+  </Popover>;
+  const toolbarContent = typeof toolbar === 'function'
+    ? toolbar(columnCustomizer)
+    : <div className="flex items-center gap-1">{toolbar}{columnCustomizer}</div>;
+
   return <div className="min-w-0">
-    <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-      <span>{sorted.length} records{layout.sort && ` · sorted by ${columns.find(c => c.id === layout.sort!.id)?.header} ${layout.sort.desc ? '↓' : '↑'}`} · drag headers to reorder</span>
-      <div className="flex items-center gap-1">{toolbar}
-        <Popover><PopoverTrigger asChild><Button variant="outline" size="default"><Columns3 className="size-4" />Customize columns</Button></PopoverTrigger>
-          <PopoverContent align="end" className="w-64 p-2">
-            <div className="mb-1 flex items-center justify-between px-1"><span className="text-xs font-medium text-muted-foreground">Choose and reorder columns. Saved automatically.</span><Button variant="ghost" size="icon" className="size-7" aria-label="Reset columns" title="Reset columns" onClick={() => setLayout(initial(columns))}><RotateCcw className="size-3.5" /></Button></div>
-            <ul>{ordered.map(c => <li key={c.id} {...dragProps(c.id)} className={`flex cursor-grab items-center gap-2 rounded px-1 py-1.5 text-sm hover:bg-muted ${drag === c.id ? 'opacity-40' : ''}`}>
-              <GripVertical className="size-4 text-muted-foreground" />
-              <label className="flex flex-1 items-center gap-2"><input type="checkbox" disabled={c.locked} checked={!layout.hidden.includes(c.id)} onChange={e => setLayout({ ...layout, hidden: e.target.checked ? layout.hidden.filter(h => h !== c.id) : [...layout.hidden, c.id] })} />{c.header || 'Actions'}</label>
-            </li>)}</ul>
-          </PopoverContent>
-        </Popover>
-      </div>
+    <div className={typeof toolbar === 'function' ? 'mb-3 w-full' : 'mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground'}>
+      {!hideTableMeta && <span>{sorted.length} records{layout.sort && ` · sorted by ${columns.find(c => c.id === layout.sort!.id)?.header} ${layout.sort.desc ? '↓' : '↑'}`} · drag headers to reorder</span>}
+      {toolbarContent}
     </div>
     <div className="overflow-x-auto rounded-sm border bg-card">
       <table className="w-full">

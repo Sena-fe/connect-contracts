@@ -21,6 +21,7 @@ import { ObligationBubbles, waitingForRow } from "@/components/connect/WaitingOn
 import { JourneyProgressCell } from "@/components/connect/ContractJourney";
 import { RepositoryPreview } from "@/components/connect/workspaces/RepositoryPreview";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { TreeMultiSelect, type TreeSelectGroup } from "@/components/connect/TreeMultiSelect";
 const columns = [
   "supplier",
   "type",
@@ -49,9 +50,19 @@ const labels: Record<Column, string> = {
   tags: "Tags",
 };
 const defaults: Column[] = ["supplier", "type", "stage", "value", "end", "risk"];
-const field = "rounded-sm border bg-background px-3 py-2 text-sm";
 const VIEWED_KEY = "connect-contracts:repository:last-viewed:v1";
 type Ordering = "viewed" | "changed" | "expiring" | "value" | "supplier";
+const CATEGORY_GROUPS: TreeSelectGroup[] = CATEGORIES.map((category) => ({
+  id: category,
+  label: category,
+  items: (SUBCATEGORIES[category] ?? []).map((subcategory) => ({ id: subcategory, label: subcategory })),
+}));
+const ZONES = ["SAZ", "NAZ", "MAZ", "APAC", "AFR", "EUR"] as const;
+const ZONE_BY_COUNTRY: Record<string, (typeof ZONES)[number]> = {
+  Brazil: "SAZ",
+  "United States": "NAZ",
+  Germany: "EUR",
+};
 const xml = (value: unknown) => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 function excelFile(files: { name: string; content: string }[]) {
   const encoder = new TextEncoder();
@@ -77,11 +88,8 @@ export function RepositoryWorkspace() {
     try { const saved = localStorage.getItem(VIEWED_KEY); return saved ? JSON.parse(saved) as string[] : []; } catch { return []; }
   });
   const [query, setQuery] = useState("");
-  const [category, setCategory] = useState("All");
-  const [subcategory, setSubcategory] = useState("All");
-  const [zone, setZone] = useState("All");
-  const [country, setCountry] = useState("All");
-  const [page, setPage] = useState(1);
+  const [categorySelection, setCategorySelection] = useState<string[]>([]);
+  const [zoneSelection, setZoneSelection] = useState<string[]>([]);
   const allRows = repositoryRows(drafts, approvals, signaturePackets, negotiations, repositoryRecords);
   const rows = (persona === "Supplier" ? supplierSharedContracts(allRows) : rowsForPersona(persona, allRows)).map((row) => {
     const record = repositoryRecords.find((r) => r.id === row.id) ?? newRepositoryState(row);
@@ -90,7 +98,7 @@ export function RepositoryWorkspace() {
       category: row.contract?.category ?? "",
       subcategory: row.contract?.subcategory ?? "",
       country: /Brasil/i.test(row.legalEntity) ? "Brazil" : /Europe/i.test(row.legalEntity) ? "Germany" : /\(US\)/i.test(row.legalEntity) ? "United States" : "",
-      zone: /Brasil|\(US\)/i.test(row.legalEntity) ? "Americas" : /Europe/i.test(row.legalEntity) ? "Europe" : "",
+      zone: ZONE_BY_COUNTRY[/Brasil/i.test(row.legalEntity) ? "Brazil" : /Europe/i.test(row.legalEntity) ? "Germany" : /\(US\)/i.test(row.legalEntity) ? "United States" : ""] ?? "",
       owner: record.owner,
       businessUnit: record.businessUnit,
       tags: record.tags,
@@ -101,14 +109,19 @@ export function RepositoryWorkspace() {
       fileNames: record.files.flatMap((f) => f.revisions.map((v) => v.name)).join(" "),
     };
   });
+  const geographyGroups: TreeSelectGroup[] = ZONES.map((zoneId) => ({
+    id: zoneId,
+    label: zoneId,
+    items: [...new Set(rows.filter((row) => row.zone === zoneId && row.country).map((row) => row.country))]
+      .sort((a, b) => a.localeCompare(b))
+      .map((countryName) => ({ id: countryName, label: countryName })),
+  }));
   const filtered = rows
     .filter(
       (c) =>
         (quick === "All" || (quick === "Approval" || quick === "Signature" ? c.stage === quick : quick === "Owned" ? c.owner === "L. Coelho" : c.stage === "Expired")) &&
-        (category === "All" || c.category === category) &&
-        (subcategory === "All" || c.subcategory === subcategory) &&
-        (zone === "All" || c.zone === zone) &&
-        (country === "All" || c.country === country) &&
+        (!categorySelection.length || categorySelection.includes(`group:${c.category}`) || categorySelection.includes(`item:${c.category}:${c.subcategory}`)) &&
+        (!zoneSelection.length || zoneSelection.includes(`group:${c.zone}`) || zoneSelection.includes(`item:${c.zone}:${c.country}`)) &&
         `${c.id} ${c.title} ${c.supplier} ${c.legalEntity} ${c.contract?.purchaseOrder ?? ""} ${c.contract?.sourcingEvent ?? ""} ${c.tags} ${c.notes} ${c.fileNames} ${c.draft?.clauses.map((v) => v.text).join(" ") ?? ""} ${c.contract?.law ?? ""} ${c.contract?.liabilityCap ?? ""}`
           .toLowerCase()
           .includes(query.toLowerCase()),
@@ -173,25 +186,19 @@ export function RepositoryWorkspace() {
           ] as const).map(([key, label]) => <button key={key} type="button" aria-pressed={ordering === key} onClick={() => setOrdering(key)} className={`block w-full rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted ${ordering === key ? "bg-muted font-medium" : ""}`}>{label}</button>)}</PopoverContent>
         </Popover>
       </div>
-      <div className="mb-3 grid grid-cols-4 gap-2 max-lg:grid-cols-2 max-sm:grid-cols-1">
-        {[
-          { label: "Category", value: category, set: (v: string) => { setCategory(v); setSubcategory("All"); }, options: ["All", ...CATEGORIES] },
-          { label: "Subcategory", value: subcategory, set: setSubcategory, options: ["All", ...(category === "All" ? [...new Set(Object.values(SUBCATEGORIES).flat())] : SUBCATEGORIES[category] ?? [])] },
-          { label: "Zone", value: zone, set: (v: string) => { setZone(v); setCountry("All"); }, options: ["All", "Americas", "Europe"] },
-          { label: "Country", value: country, set: setCountry, options: ["All", ...(zone === "Europe" ? ["Germany"] : zone === "Americas" ? ["Brazil", "United States"] : ["Brazil", "Germany", "United States"])] },
-        ].map((f) => <select key={f.label} aria-label={f.label} className={field} value={f.value} onChange={(e) => { f.set(e.target.value); setPage(1); }}>
-          {f.options.map((o) => <option key={o} value={o}>{o === "All" ? ({ Category: "All categories", Subcategory: "All subcategories", Zone: "All zones", Country: "All countries" }[f.label]) : o}</option>)}
-        </select>)}
-      </div>
-      <div className="mb-4 flex gap-2">
-        <div className="relative min-w-48 flex-1">
-          <Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
-          <Input aria-label="Search repository" placeholder="Search contracts, terms, tags or files" className="pl-9" value={query} onChange={(e) => { setQuery(e.target.value); setPage(1); }} />
-        </div>
-        <Button variant="ghost" size="icon" aria-label="Reset filters" title="Reset filters" onClick={() => { setQuery(""); setCategory("All"); setSubcategory("All"); setZone("All"); setCountry("All"); setPage(1); }}><RotateCcw className="size-4" /></Button>
-      </div>
       <div className={previewId ? "grid min-w-0 items-start gap-3 grid-cols-[minmax(0,1fr)_minmax(320px,43%)] max-[680px]:grid-cols-1" : "min-w-0"}>
-      <DataTable tableId="repository" rows={orderedFiltered} rowKey={(c) => c.id} pageSize={15} enableHeaderFilters sortResetKey={ordering} onRowClick={(c) => openPreview(c.id)} onRowOpen={(c) => openPreview(c.id)} rowClassName={(c) => previewId === c.id ? "bg-accent/40" : "hover:bg-muted/40"} columns={[
+      <DataTable tableId="repository" rows={orderedFiltered} rowKey={(c) => c.id} pageSize={15} enableHeaderFilters hideTableMeta toolbar={(columnCustomizer) => <div className="grid w-full min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(15rem,1.4fr)_auto]">
+        <TreeMultiSelect label="Category & subcategory" emptyLabel="All categories" groups={CATEGORY_GROUPS} value={categorySelection} onApply={setCategorySelection} />
+        <TreeMultiSelect label="Zone & country" emptyLabel="All zones" groups={geographyGroups} value={zoneSelection} onApply={setZoneSelection} emptyGroupText="No countries in current contracts" />
+        <div className="relative min-w-0 sm:col-span-2 xl:col-span-1">
+          <Search className="absolute left-3 top-3 size-4 text-muted-foreground" />
+          <Input aria-label="Search repository" placeholder="Search contracts, terms, tags or files" className="h-11 pl-9" value={query} onChange={(event) => setQuery(event.target.value)} />
+        </div>
+        <div className="flex items-center justify-end gap-1 sm:col-span-2 xl:col-span-1">
+          {(query || categorySelection.length > 0 || zoneSelection.length > 0) && <Button type="button" variant="ghost" size="icon" aria-label="Reset filters" title="Reset filters" onClick={() => { setQuery(""); setCategorySelection([]); setZoneSelection([]); }}><RotateCcw className="size-4" /></Button>}
+          {columnCustomizer}
+        </div>
+      </div>} sortResetKey={ordering} onRowClick={(c) => openPreview(c.id)} onRowOpen={(c) => openPreview(c.id)} rowClassName={(c) => previewId === c.id ? "bg-accent/40" : "hover:bg-muted/40"} columns={[
         { id: "title", header: "Contract", locked: true, sort: (c) => c.title, filterKind: "text", filterValue: (c) => c.title, cell: (c) => <><Button variant="link" className="h-auto min-w-36 justify-start whitespace-normal p-0 text-left" aria-label={`Preview ${c.title}`} aria-pressed={previewId===c.id} onClick={()=>openPreview(c.id)}>{c.title}</Button><div className="text-xs text-muted-foreground">{c.id} · {c.archived ? "Archived" : c.draft ? "Authored draft" : `v${c.version}`}</div></> },
         { id: "progress", header: "Progress", filterKind: "text", filterValue: (c: Row) => c.stage, cell: (c: Row) => <JourneyProgressCell row={c} /> },
         { id: "waiting", header: "Waiting on", className: "whitespace-nowrap", sort: (c: Row) => c.waiting.party, filterKind: "text", filterValue: (c: Row) => c.waiting.party, cell: (c: Row) => c.waiting.party === "Nobody" ? <span className="text-xs text-muted-foreground">On track</span> : <><span className="text-sm font-medium">{c.waiting.party}</span><div className="text-xs text-muted-foreground">{c.waiting.reason}</div></> },
