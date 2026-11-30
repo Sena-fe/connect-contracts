@@ -13,11 +13,7 @@ export const OBLIGATION_TABS: NonNullable<NavGroup["tabs"]> = [{ label: "Obligat
 
 export const NAV_GROUPS: NavGroup[] = [
   one("My work", "Everything waiting on you", Home, "/"),
-  one("Contracts", "All contracts & renewals", FileText, "/my-contracts", [
-    { label: "All contracts", to: "/my-contracts" },
-    { label: "Renewals", to: "/renewals" },
-    { label: "Price sheets", to: "/price-sheet" },
-  ]),
+  one("Contracts", "All contracts & renewals", FileText, "/my-contracts"),
   one("Outline agreements", "OLAs, releases and consumption", ScrollText, "/outline-agreements"),
   one("Obligations & consumption", "Obligations, evidence and contract consumption", ListChecks, "/obligations", OBLIGATION_TABS),
   one("Suppliers", "Supplier contract 360", Building2, "/suppliers"),

@@ -5,7 +5,7 @@ import { journeyProgress } from "@/lib/contract-journey";
 import { repositoryRows } from "@/data/contracts";
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
-import { ArrowRight, Plus, Sparkles, FilePlus2 } from 'lucide-react';
+import { ArrowRight, Sparkles, FilePlus2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
 import { useRequests } from '@/components/connect/RequestContext';
@@ -73,8 +73,8 @@ export function BuyerHome() {
       </div>
       <div className="flex gap-2">
         <Button variant="ghost" onClick={() => setInsights(true)}><Sparkles />Insights</Button>
-        <Button variant="outline" asChild><Link to="/contract-creation"><FilePlus2 />New draft</Link></Button>
-        <Button asChild><Link to="/requests"><Plus />New request</Link></Button>
+        <Button variant="outline" asChild><Link to="/repository">View all contracts<ArrowRight /></Link></Button>
+        <Button asChild><Link to="/contract-creation"><FilePlus2 />Create contract</Link></Button>
       </div>
     </header>
 

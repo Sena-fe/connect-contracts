@@ -2,7 +2,7 @@ import { usePersona } from "@/components/connect/PersonaContext";
 import { rowsForPersona, supplierSharedContracts, SUPPLIER_ORG } from "@/lib/personas";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { Download, Search, RotateCcw } from "lucide-react";
+import { ChevronDown, Download, Search, RotateCcw } from "lucide-react";
 import { PageHeader, Pill, RiskPill } from "@/components/connect/primitives";
 import { DataTable } from "@/components/connect/DataTable";
 import { Button } from "@/components/ui/button";
@@ -20,6 +20,7 @@ import { useRequests } from "@/components/connect/RequestContext";
 import { ObligationBubbles, waitingForRow } from "@/components/connect/WaitingOn";
 import { JourneyProgressCell } from "@/components/connect/ContractJourney";
 import { RepositoryPreview } from "@/components/connect/workspaces/RepositoryPreview";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 const columns = [
   "supplier",
   "type",
@@ -49,6 +50,8 @@ const labels: Record<Column, string> = {
 };
 const defaults: Column[] = ["supplier", "type", "stage", "value", "end", "risk"];
 const field = "rounded-sm border bg-background px-3 py-2 text-sm";
+const VIEWED_KEY = "connect-contracts:repository:last-viewed:v1";
+type Ordering = "viewed" | "changed" | "expiring" | "value" | "supplier";
 const xml = (value: unknown) => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 function excelFile(files: { name: string; content: string }[]) {
   const encoder = new TextEncoder();
@@ -69,6 +72,10 @@ export function RepositoryWorkspace() {
   const ctx = useRequests(); const { drafts, approvals, signaturePackets, negotiations, repositoryRecords, obligations } = ctx;
   const [quick, setQuick] = useState<"All" | "Owned" | "Expired" | "Approval" | "Signature">("All"); const { persona } = usePersona();
   const [previewId, setPreviewId] = useState<string | null>(null);
+  const [ordering, setOrdering] = useState<Ordering>("viewed");
+  const [viewedIds, setViewedIds] = useState<string[]>(() => {
+    try { const saved = localStorage.getItem(VIEWED_KEY); return saved ? JSON.parse(saved) as string[] : []; } catch { return []; }
+  });
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("All");
   const [subcategory, setSubcategory] = useState("All");
@@ -106,6 +113,25 @@ export function RepositoryWorkspace() {
           .toLowerCase()
           .includes(query.toLowerCase()),
     );
+  const viewedSet = new Set(viewedIds);
+  const orderedFiltered = [...filtered].sort((a, b) => {
+    if (ordering === "viewed") {
+      const aIndex = viewedIds.indexOf(a.id); const bIndex = viewedIds.indexOf(b.id);
+      return aIndex >= 0 && bIndex >= 0 ? aIndex - bIndex : aIndex >= 0 ? -1 : bIndex >= 0 ? 1 : 0;
+    }
+    if (ordering === "changed") return b.version - a.version;
+    if (ordering === "expiring") return (a.end || "9999").localeCompare(b.end || "9999");
+    if (ordering === "value") return b.value - a.value;
+    return a.supplier.localeCompare(b.supplier, undefined, { numeric: true });
+  });
+  const openPreview = (id: string) => {
+    setPreviewId(id);
+    setViewedIds(previous => {
+      const next = [id, ...previous.filter(value => value !== id)].slice(0, 100);
+      try { localStorage.setItem(VIEWED_KEY, JSON.stringify(next)); } catch { /* Keep this visit in memory if browser storage is unavailable. */ }
+      return next;
+    });
+  };
   type Row = (typeof rows)[number];
   const selected = defaults;
   function exportExcel() {
@@ -141,6 +167,11 @@ export function RepositoryWorkspace() {
           <button key={k} type="button" aria-pressed={quick === k} onClick={() => setQuick(k)} className={`rounded-full border px-3 py-1 text-xs font-medium ${quick === k ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:bg-muted"}`}>{l}</button>
         ))}
         {(quick === "Approval" || quick === "Signature") && persona !== "Supplier" && <Link to="/approvals-signature" className="ml-auto text-xs font-medium text-primary hover:underline">Open approve & sign workspace →</Link>}
+        <Popover><PopoverTrigger asChild><Button type="button" variant="outline" size="sm" className="ml-auto"><span className="text-muted-foreground">Order:</span> {({ viewed: "Recently viewed", changed: "Recently changed", expiring: "Expiring soon", value: "Highest value", supplier: "Supplier A–Z" } as const)[ordering]}<ChevronDown className="size-3.5" /></Button></PopoverTrigger>
+          <PopoverContent align="end" className="w-56 p-1"><p className="px-2 py-1.5 text-xs font-medium text-muted-foreground">Order contracts by</p>{([
+            ["viewed", "Recently viewed"], ["changed", "Recently changed · version"], ["expiring", "Expiring soon"], ["value", "Highest value"], ["supplier", "Supplier A–Z"],
+          ] as const).map(([key, label]) => <button key={key} type="button" aria-pressed={ordering === key} onClick={() => setOrdering(key)} className={`block w-full rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted ${ordering === key ? "bg-muted font-medium" : ""}`}>{label}</button>)}</PopoverContent>
+        </Popover>
       </div>
       <div className="mb-3 grid grid-cols-4 gap-2 max-lg:grid-cols-2 max-sm:grid-cols-1">
         {[
@@ -160,12 +191,12 @@ export function RepositoryWorkspace() {
         <Button variant="ghost" size="icon" aria-label="Reset filters" title="Reset filters" onClick={() => { setQuery(""); setCategory("All"); setSubcategory("All"); setZone("All"); setCountry("All"); setPage(1); }}><RotateCcw className="size-4" /></Button>
       </div>
       <div className={previewId ? "grid min-w-0 items-start gap-3 grid-cols-[minmax(0,1fr)_minmax(320px,43%)] max-[680px]:grid-cols-1" : "min-w-0"}>
-      <DataTable tableId="repository" rows={filtered} rowKey={(c) => c.id} pageSize={15} rowClassName={(c) => previewId === c.id ? "bg-accent/40" : "hover:bg-muted/40"} columns={[
-        { id: "title", header: "Contract", locked: true, sort: (c) => c.title, cell: (c) => <><Button variant="link" className="h-auto min-w-36 justify-start whitespace-normal p-0 text-left" aria-label={`Preview ${c.title}`} aria-pressed={previewId===c.id} onClick={()=>setPreviewId(c.id)}>{c.title}</Button><div className="text-xs text-muted-foreground">{c.id} · {c.archived ? "Archived" : c.draft ? "Authored draft" : `v${c.version}`}</div></> },
-        { id: "progress", header: "Progress", cell: (c: Row) => <JourneyProgressCell row={c} /> },
-        { id: "waiting", header: "Waiting on", className: "whitespace-nowrap", sort: (c: Row) => c.waiting.party, cell: (c: Row) => c.waiting.party === "Nobody" ? <span className="text-xs text-muted-foreground">On track</span> : <><span className="text-sm font-medium">{c.waiting.party}</span><div className="text-xs text-muted-foreground">{c.waiting.reason}</div></> },
-        { id: "obligations", header: "Obligations", sort: (c: Row) => c.obligationList.filter((o) => o.status === "Overdue").length * 100 + c.obligationList.length, cell: (c: Row) => <ObligationBubbles items={c.obligationList} onOpen={() => setPreviewId(c.id)} /> },
-        ...columns.map((key) => ({ id: key, header: labels[key], hidden: !defaults.includes(key), className: "whitespace-nowrap", sort: (c: Row) => key === "risk" ? ((({ high: 3, medium: 2, low: 1 }) as Record<string, number>)[c.risk ?? ""] ?? 0) : (c[key] as string | number) ?? "", cell: (c: Row) => key === "stage" ? <Pill>{c.stage}</Pill> : key === "risk" ? (c.risk ? <RiskPill risk={c.risk} /> : <Pill>Not assessed</Pill>) : key === "value" ? fmtMoney(c.value) : key === "end" ? <>{c.end || "Not set"}<div className="text-xs text-muted-foreground">{c.end ? `${daysUntil(c.end)} days` : ""}</div></> : String(c[key] ?? "—") })),
+      <DataTable tableId="repository" rows={orderedFiltered} rowKey={(c) => c.id} pageSize={15} enableHeaderFilters sortResetKey={ordering} onRowClick={(c) => openPreview(c.id)} onRowOpen={(c) => openPreview(c.id)} rowClassName={(c) => previewId === c.id ? "bg-accent/40" : "hover:bg-muted/40"} columns={[
+        { id: "title", header: "Contract", locked: true, sort: (c) => c.title, filterKind: "text", filterValue: (c) => c.title, cell: (c) => <><Button variant="link" className="h-auto min-w-36 justify-start whitespace-normal p-0 text-left" aria-label={`Preview ${c.title}`} aria-pressed={previewId===c.id} onClick={()=>openPreview(c.id)}>{c.title}</Button><div className="text-xs text-muted-foreground">{c.id} · {c.archived ? "Archived" : c.draft ? "Authored draft" : `v${c.version}`}</div></> },
+        { id: "progress", header: "Progress", filterKind: "text", filterValue: (c: Row) => c.stage, cell: (c: Row) => <JourneyProgressCell row={c} /> },
+        { id: "waiting", header: "Waiting on", className: "whitespace-nowrap", sort: (c: Row) => c.waiting.party, filterKind: "text", filterValue: (c: Row) => c.waiting.party, cell: (c: Row) => c.waiting.party === "Nobody" ? <span className="text-xs text-muted-foreground">On track</span> : <><span className="text-sm font-medium">{c.waiting.party}</span><div className="text-xs text-muted-foreground">{c.waiting.reason}</div></> },
+        { id: "obligations", header: "Obligations", sort: (c: Row) => c.obligationList.filter((o) => o.status === "Overdue").length * 100 + c.obligationList.length, filterKind: "number", filterValue: (c: Row) => c.obligationList.length, cell: (c: Row) => <ObligationBubbles items={c.obligationList} onOpen={() => openPreview(c.id)} /> },
+        ...columns.map((key) => ({ id: key, header: labels[key], hidden: !defaults.includes(key), className: "whitespace-nowrap", filterKind: (key === "value" ? "number" : key === "end" ? "date" : "text") as "number" | "date" | "text", filterValue: (c: Row) => key === "risk" ? c.risk ?? "Not assessed" : (c[key] as string | number) ?? "", sort: (c: Row) => key === "risk" ? ((({ high: 3, medium: 2, low: 1 }) as Record<string, number>)[c.risk ?? ""] ?? 0) : (c[key] as string | number) ?? "", cell: (c: Row) => key === "stage" ? <Pill>{c.stage}</Pill> : key === "risk" ? (c.risk ? <RiskPill risk={c.risk} /> : <Pill>Not assessed</Pill>) : key === "value" ? fmtMoney(c.value) : key === "end" ? <>{c.end || "Not set"}<div className="text-xs text-muted-foreground">{c.end ? `${daysUntil(c.end)} days` : ""}</div></> : String(c[key] ?? "—") })),
       ]} />
       {previewId && (()=>{const row=rows.find(r=>r.id===previewId);return row ? <RepositoryPreview key={row.id} row={row} onClose={()=>setPreviewId(null)}/> : null;})()}
       </div>

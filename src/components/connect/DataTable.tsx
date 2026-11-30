@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, ArrowUpDown, Columns3, GripVertical, RotateCcw } from 'lucide-react';
+import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight, Columns3, GripVertical, ListFilter, RotateCcw, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Input } from '@/components/ui/input';
 import { td, th } from '@/components/connect/primitives';
 
 export type Column<T> = {
@@ -10,6 +11,8 @@ export type Column<T> = {
   cell: (row: T) => ReactNode;
   /** Value used to sort; omit to make the column unsortable. */
   sort?: (row: T) => string | number;
+  filterValue?: (row: T) => string | number | null | undefined;
+  filterKind?: 'text' | 'number' | 'date';
   hidden?: boolean;
   /** Column cannot be hidden (e.g. the record title). */
   locked?: boolean;
@@ -33,8 +36,59 @@ export function applyLayout<T>(rows: T[], cols: Column<T>[], layout: Layout) {
   return { ordered, visible, sorted };
 }
 
-export function DataTable<T>({ tableId, rows, columns, rowKey, empty = 'No records match your filters.', pageSize, rowClassName, toolbar }: {
+type ColumnFilter = { values?: string[]; op?: string; value?: string; second?: string };
+const filterOperators = [
+  ['equals', 'Equals'], ['notEquals', 'Does not equal'], ['begins', 'Begins with'], ['ends', 'Ends with'], ['notEnds', 'Does not end with'],
+  ['contains', 'Contains'], ['notContains', 'Does not contain'], ['gt', 'Greater than'], ['gte', 'Greater than or equal to'],
+  ['lt', 'Less than'], ['lte', 'Less than or equal to'], ['between', 'Between'], ['notBetween', 'Not between'],
+] as const;
+const compareValues = <T,>(a: string | number | null | undefined, _b: string, kind: Column<T>): any => {
+  if (a == null || a === '') return null;
+  if (kind.filterKind === 'number') return Number(a);
+  if (kind.filterKind === 'date') return Date.parse(String(a));
+  return String(a).toLocaleLowerCase();
+};
+function ColumnMenu<T>({ column, rows, active, onFilter, onSort }: { column: Column<T>; rows: T[]; active: ColumnFilter | undefined; onFilter: (f: ColumnFilter | undefined) => void; onSort: (desc: boolean) => void }) {
+  const [search, setSearch] = useState(''); const [textOpen, setTextOpen] = useState(false);
+  const valueOf = (row: T) => column.filterValue ? column.filterValue(row) : column.sort?.(row);
+  const distinct = [...new Set(rows.map(row => { const v = valueOf(row); return v == null || v === '' ? '' : String(v); }))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const shown = distinct.filter(v => (v || '(Blanks)').toLowerCase().includes(search.toLowerCase()));
+  const selected = active?.values ?? distinct;
+  const labelUp = column.filterKind === 'number' ? 'Sort smallest to largest' : column.filterKind === 'date' ? 'Sort oldest to newest' : 'Sort A to Z';
+  const labelDown = column.filterKind === 'number' ? 'Sort largest to smallest' : column.filterKind === 'date' ? 'Sort newest to oldest' : 'Sort Z to A';
+  const setValues = (values: string[]) => onFilter({ ...active, values });
+  const applyOperator = (op: string, value: string, second = '') => onFilter({ ...active, op, value, second });
+  return <Popover><PopoverTrigger asChild><Button type="button" variant="ghost" size="icon" className="ml-1 size-6" aria-label={`Filter ${column.header}`} title={`Filter ${column.header}`}><ListFilter className={`size-3.5 ${active ? 'text-primary' : 'text-muted-foreground'}`} /></Button></PopoverTrigger>
+    <PopoverContent align="start" className="w-72 p-2" onOpenAutoFocus={e => e.preventDefault()}>
+      <div className="space-y-1">
+        <Button variant="ghost" className="h-8 w-full justify-start" onClick={() => onSort(false)}><ArrowUp className="size-4" />{labelUp}</Button>
+        <Button variant="ghost" className="h-8 w-full justify-start" onClick={() => onSort(true)}><ArrowDown className="size-4" />{labelDown}</Button>
+        <div className="my-1 border-t" />
+        <Popover open={textOpen} onOpenChange={setTextOpen}><PopoverTrigger asChild><Button variant="ghost" className="h-8 w-full justify-between">{column.filterKind === 'text' || !column.filterKind ? 'Text filters' : 'Value filters'}<ChevronRight className="size-4" /></Button></PopoverTrigger>
+          <PopoverContent align="start" side="right" className="w-64 p-1"><div className="max-h-72 overflow-y-auto">
+            {filterOperators.map(([key, label], i) => <div key={key}>{[2, 5, 7, 11].includes(i) && <div className="my-1 border-t" />}<button type="button" onClick={() => applyOperator(key, active?.value ?? '', active?.second ?? '')} className={`w-full rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted ${active?.op === key ? 'bg-muted font-medium' : ''}`}>{label}</button></div>)}
+          </div>
+          {active?.op && <div className="mt-2 border-t p-1"><p className="mb-1 text-xs text-muted-foreground">{filterOperators.find(([key]) => key === active.op)?.[1]}</p><Input aria-label="Filter value" value={active.value ?? ''} onChange={e => applyOperator(active.op!, e.target.value, active.second ?? '')} placeholder={column.filterKind === 'date' ? 'YYYY-MM-DD' : 'Enter a value'} />
+            {['between', 'notBetween'].includes(active.op) && <Input className="mt-2" aria-label="Second filter value" value={active.second ?? ''} onChange={e => applyOperator(active.op!, active.value ?? '', e.target.value)} placeholder="And..." />}
+            <Button variant="ghost" size="sm" className="mt-1 w-full" onClick={() => onFilter(active.values ? { values: active.values } : undefined)}>Clear condition</Button></div>}
+          </PopoverContent>
+        </Popover>
+        <div className="my-1 border-t" />
+        <div className="relative"><Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" /><Input aria-label={`Search ${column.header} values`} className="h-9 pl-8" placeholder="Search values" value={search} onChange={e => setSearch(e.target.value)} /></div>
+        <div className="max-h-48 overflow-y-auto pt-1">
+          <label className="flex items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-muted"><input type="checkbox" checked={distinct.every(v => selected.includes(v))} onChange={e => setValues(e.target.checked ? distinct : [])} />Select all</label>
+          {shown.map(value => <label key={value || '__blank'} className="flex items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-muted"><input type="checkbox" checked={selected.includes(value)} onChange={e => setValues(e.target.checked ? [...selected, value] : selected.filter(v => v !== value))} />{value || '(Blanks)'}</label>)}
+          {!shown.length && <p className="px-2 py-3 text-sm text-muted-foreground">No matching values.</p>}
+        </div>
+        {active && <Button variant="ghost" size="sm" className="mt-1 w-full" onClick={() => onFilter(undefined)}>Clear filter</Button>}
+      </div>
+    </PopoverContent>
+  </Popover>;
+}
+
+export function DataTable<T>({ tableId, rows, columns, rowKey, empty = 'No records match your filters.', pageSize, rowClassName, toolbar, enableHeaderFilters = false, onRowClick, onRowOpen, sortResetKey }: {
   tableId: string; rows: T[]; columns: Column<T>[]; rowKey: (row: T) => string; empty?: string; pageSize?: number; rowClassName?: (row: T) => string; toolbar?: ReactNode;
+  enableHeaderFilters?: boolean; onRowClick?: (row: T) => void; onRowOpen?: (row: T) => void; sortResetKey?: string;
 }) {
   const columnKey = columns.map(c => c.id).join('|');
   const [layout, setLayoutState] = useState<Layout>(() => layouts.get(tableId) ?? initial(columns));
@@ -60,8 +114,27 @@ export function DataTable<T>({ tableId, rows, columns, rowKey, empty = 'No recor
     try { localStorage.setItem(storageKey(tableId), JSON.stringify(l)); } catch { /* Storage can be disabled or full. */ }
   };
   const [drag, setDrag] = useState<string | null>(null);
+  const [filters, setFilters] = useState<Record<string, ColumnFilter>>({});
   const [page, setPage] = useState(1);
-  const { ordered, visible, sorted } = useMemo(() => applyLayout(rows, columns, layout), [rows, columns, layout]);
+  useEffect(() => { if (layout.sort) setLayout({ ...layout, sort: undefined }); }, [sortResetKey]);
+  const valuesMatchCell = (actual: string | number | null | undefined, f: ColumnFilter, column: Column<T>) => {
+    if (!f.op) return true;
+    const x = compareValues(actual, '', column), a = compareValues(f.value ?? '', '', column), b = compareValues(f.second ?? '', '', column);
+    if (x == null || a == null) return false;
+    switch (f.op) {
+      case 'equals': return x === a; case 'notEquals': return x !== a; case 'begins': return String(x).startsWith(String(a)); case 'ends': return String(x).endsWith(String(a));
+      case 'notEnds': return !String(x).endsWith(String(a)); case 'contains': return String(x).includes(String(a)); case 'notContains': return !String(x).includes(String(a));
+      case 'gt': return x > a; case 'gte': return x >= a; case 'lt': return x < a; case 'lte': return x <= a;
+      case 'between': return b != null && x >= a && x <= b; case 'notBetween': return b != null && (x < a || x > b); default: return true;
+    }
+  };
+  const filteredRows = useMemo(() => rows.filter(row => columns.every(column => {
+    const f = filters[column.id]; if (!f) return true;
+    const value = column.filterValue ? column.filterValue(row) : column.sort?.(row);
+    if (f.values && !f.values.includes(value == null || value === '' ? '' : String(value))) return false;
+    return compareValues(value, '', column) == null ? !f.op : valuesMatchCell(value, f, column);
+  })), [rows, columns, filters]);
+  const { ordered, visible, sorted } = useMemo(() => applyLayout(filteredRows, columns, layout), [filteredRows, columns, layout]);
   const pages = pageSize ? Math.max(1, Math.ceil(sorted.length / pageSize)) : 1;
   const current = Math.min(page, pages);
   const shown = pageSize ? sorted.slice((current - 1) * pageSize, current * pageSize) : sorted;
@@ -104,10 +177,12 @@ export function DataTable<T>({ tableId, rows, columns, rowKey, empty = 'No recor
         <thead className="bg-muted/30"><tr>{visible.map(c => {
           const active = layout.sort?.id === c.id;
           return <th key={c.id} {...dragProps(c.id)} aria-sort={active ? (layout.sort!.desc ? 'descending' : 'ascending') : undefined} className={`${th} cursor-grab select-none whitespace-nowrap ${drag === c.id ? 'opacity-40' : ''}`}>
-            {c.sort ? <button type="button" onClick={() => toggleSort(c)} className={`inline-flex items-center gap-1 uppercase hover:text-foreground ${active ? 'text-foreground' : ''}`}>{c.header}{active ? (layout.sort!.desc ? <ArrowDown className="size-3" /> : <ArrowUp className="size-3" />) : <ArrowUpDown className="size-3 opacity-40" />}</button> : c.header}
+            <span className="inline-flex items-center uppercase">{c.sort ? <button type="button" onClick={() => toggleSort(c)} className={`inline-flex items-center gap-1 hover:text-foreground ${active ? 'text-foreground' : ''}`}>{c.header}{active ? (layout.sort!.desc ? <ArrowDown className="size-3" /> : <ArrowUp className="size-3" />) : <ArrowUpDown className="size-3 opacity-40" />}</button> : c.header}
+              {enableHeaderFilters && <ColumnMenu column={c} rows={rows} active={filters[c.id]} onFilter={filter => { setFilters(previous => { const next = { ...previous }; if (filter) next[c.id] = filter; else delete next[c.id]; return next; }); setPage(1); }} onSort={desc => { setLayout({ ...layout, sort: { id: c.id, desc } }); }} />}
+            </span>
           </th>;
         })}</tr></thead>
-        <tbody>{shown.map(r => <tr key={rowKey(r)} className={rowClassName?.(r) ?? 'hover:bg-muted/40'}>{visible.map(c => <td key={c.id} className={`${td} ${c.className ?? ''}`}>{c.cell(r)}</td>)}</tr>)}</tbody>
+        <tbody>{shown.map(r => <tr key={rowKey(r)} tabIndex={onRowClick ? 0 : undefined} onClick={onRowClick ? e => { if ((e.target as HTMLElement).closest('button,a,input,select,textarea,[role="button"]')) return; onRowClick(r); } : undefined} onKeyDown={onRowClick ? (e: KeyboardEvent<HTMLTableRowElement>) => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onRowOpen?.(r); } } : undefined} aria-label={onRowClick ? `Open ${rowKey(r)}` : undefined} className={`${rowClassName?.(r) ?? 'hover:bg-muted/40'} ${onRowClick ? 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary' : ''}`}>{visible.map(c => <td key={c.id} className={`${td} ${c.className ?? ''}`}>{c.cell(r)}</td>)}</tr>)}</tbody>
       </table>
       {!shown.length && <p className="p-10 text-center text-sm text-muted-foreground">{empty}</p>}
     </div>
