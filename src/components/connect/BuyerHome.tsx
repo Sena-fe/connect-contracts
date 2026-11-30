@@ -1,4 +1,5 @@
 import { Link } from '@tanstack/react-router';
+import { useEffect, useState } from 'react';
 import { ArrowRight, CheckCheck, FilePlus2, PenLine, RefreshCw, Send } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -9,6 +10,12 @@ type WorkItem = {
   id: string; title: string; supplier: string; detail: string; href: string; label: string; tone?: 'warning' | 'neutral'; supplierFirst?: boolean;
   progress?: { summary: string; status: string; statusTone: 'warning' | 'neutral' | 'danger'; steps: { id: string; label: string; state: 'done' | 'waiting' | 'attention' | 'danger' }[] };
 };
+
+const DRAFT_EMPTY_STATES = [
+  { title: 'No drafts in progress', body: 'Start a contract draft here. You can save it and pick it up again anytime.', action: 'Create contract' },
+  { title: 'Your next contract starts here', body: 'There are no unfinished drafts right now. Create one when you’re ready to shape a new agreement.', action: 'Create contract' },
+  { title: 'No drafts to rescue today', body: 'All clear. When a new agreement needs a home, start its draft here.', action: 'Create contract' },
+];
 
 function WorkProgress({ summary, status, statusTone, steps }: NonNullable<WorkItem['progress']>) {
   const statusClasses = statusTone === 'warning' ? 'bg-primary-soft text-primary' : statusTone === 'danger' ? 'bg-destructive/10 text-destructive' : 'bg-muted text-muted-foreground';
@@ -22,6 +29,29 @@ function WorkProgress({ summary, status, statusTone, steps }: NonNullable<WorkIt
     <span className="tabular-nums text-muted-foreground">{summary}</span>
     <span className={`rounded-full px-1.5 py-0.5 font-medium ${statusClasses}`}>{status}</span>
   </span>;
+}
+
+function DraftsEmptyState() {
+  const [choice, setChoice] = useState(0);
+  useEffect(() => {
+    try {
+      const key = 'connect-contracts:drafts-empty-state:v1';
+      const saved = sessionStorage.getItem(key);
+      if (saved !== null && Number.isInteger(Number(saved)) && Number(saved) >= 0 && Number(saved) < DRAFT_EMPTY_STATES.length) {
+        setChoice(Number(saved));
+      } else {
+        const next = Math.floor(Math.random() * DRAFT_EMPTY_STATES.length);
+        sessionStorage.setItem(key, String(next));
+        setChoice(next);
+      }
+    } catch { setChoice(Math.floor(Math.random() * DRAFT_EMPTY_STATES.length)); }
+  }, []);
+  const message = DRAFT_EMPTY_STATES[choice];
+  return <div className="px-5 py-6">
+    <p className="text-sm font-medium">{message.title}</p>
+    <p className="mt-1 max-w-sm text-sm text-muted-foreground">{message.body}</p>
+    <Button asChild size="sm" className="mt-4"><Link to="/contract-creation"><FilePlus2 />{message.action}</Link></Button>
+  </div>;
 }
 
 function WorkSection({ title, description, icon: Icon, items, empty, href, linkLabel }: {
@@ -40,7 +70,7 @@ function WorkSection({ title, description, icon: Icon, items, empty, href, linkL
         <span className="shrink-0 text-xs font-medium text-muted-foreground">{item.label}</span>
         <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
       </Link>
-    </li>)}</ul> : <p className="px-4 py-5 text-sm text-muted-foreground">{empty}</p>}
+    </li>)}</ul> : title === 'Continue drafting' ? <DraftsEmptyState /> : <p className="px-4 py-5 text-sm text-muted-foreground">{empty}</p>}
     {href && linkLabel && items.length > 4 && <div className="border-t px-4 py-2 text-xs text-muted-foreground">Showing 4 of {items.length}. <Link to={href as never} className="font-medium text-foreground underline-offset-4 hover:underline">{linkLabel}</Link></div>}
   </section>;
 }
@@ -92,9 +122,9 @@ export function BuyerHome() {
 
     <div className="grid min-w-0 gap-4 xl:grid-cols-2">
       <WorkSection title="Continue drafting" description="Your unfinished contract drafts" icon={PenLine} items={draftItems} empty="No unfinished drafts. Start a contract when you're ready." />
-      <WorkSection title="Reviews & approvals" description="Legal pre-review and DAG decisions" icon={CheckCheck} items={reviewItems} empty="No pre-reviews or DAG decisions are waiting." href="/approvals-signature" linkLabel="Open approvals" />
-      <WorkSection title="Signatures" description="Approved contracts still moving toward execution" icon={Send} items={signatureItems} empty="No signature packets need attention." href="/signature" linkLabel="Open signatures" />
-      <WorkSection title="Renewals to plan" description="Notice deadlines and reviews due in the next 90 days" icon={RefreshCw} items={renewalItems} empty="No renewal deadlines in the next 90 days." href="/renewals" linkLabel="All renewals" />
+      <WorkSection title="Reviews & approvals" description="Legal pre-review and DAG decisions" icon={CheckCheck} items={reviewItems} empty="Nothing is waiting in Legal pre-review or DAG. New decisions will appear here." href="/approvals-signature" linkLabel="Open approvals" />
+      <WorkSection title="Signatures" description="Approved contracts still moving toward execution" icon={Send} items={signatureItems} empty="No signature packets need attention. We’ll show them here once a contract is ready to sign." href="/signature" linkLabel="Open signatures" />
+      <WorkSection title="Renewals to plan" description="Notice deadlines and reviews due in the next 90 days" icon={RefreshCw} items={renewalItems} empty="No renewal deadlines in the next 90 days. Upcoming notice dates will appear here." href="/renewals" linkLabel="All renewals" />
     </div>
   </div>;
 }
