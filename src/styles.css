@@ -142,6 +142,9 @@
 .confetti span { position: absolute; top: -12px; width: 8px; height: 12px; border-radius: 2px; animation: confetti-fall 1.6s ease-in forwards; }
 @keyframes confetti-fall { to { transform: translateY(105vh) rotate(540deg); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .confetti { display: none; } }
+.contract-recap-scroll { animation: contract-recap-scroll 2s cubic-bezier(.2,.8,.2,1) forwards; }
+@keyframes contract-recap-scroll { to { transform: translateY(-42%); } }
+@media (prefers-reduced-motion: reduce) { .contract-recap-scroll { animation: none; } }
 
 /* Connect Contracts handshake loader */
 .handshake-loader .handshake-ring { transform-origin: 42.25px 42.25px; animation: handshake-spin 1.4s cubic-bezier(.6,.1,.4,.9) infinite; }
@@ -177,12 +180,18 @@
 @media print { @page { size: 1920px 1080px; margin: 0; } }
 
 /* Shared contract canvas transition when entering/leaving Scope & clauses. */
+::view-transition-group(contract-preview) {
+  animation-duration: 260ms;
+  animation-timing-function: cubic-bezier(0.77, 0, 0.175, 1);
+}
 ::view-transition-old(contract-preview),
 ::view-transition-new(contract-preview) {
-  animation-duration: 280ms;
-  animation-timing-function: cubic-bezier(.2, .8, .2, 1);
+  animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
 }
+::view-transition-old(contract-preview) { animation-duration: 120ms; }
+::view-transition-new(contract-preview) { animation-duration: 180ms; animation-delay: 60ms; }
 @media (prefers-reduced-motion: reduce) {
-  ::view-transition-old(contract-preview),
-  ::view-transition-new(contract-preview) { animation-duration: 1ms; }
+  ::view-transition-group(contract-preview) { animation-duration: 1ms; }
+  ::view-transition-old(contract-preview) { animation-duration: 90ms; }
+  ::view-transition-new(contract-preview) { animation-duration: 120ms; animation-delay: 0ms; }
 }
