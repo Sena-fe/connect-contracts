@@ -1,8 +1,8 @@
-name: Deploy to GitHub Pages
+name: Deploy V2 to GitHub Pages
 
 on:
   push:
-    branches: [main, v2]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -19,42 +19,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: main
-          path: main-source
-      - uses: actions/checkout@v4
-        with:
-          ref: v2
-          path: v2-source
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
       - run: bun install --frozen-lockfile
-        working-directory: main-source
       - run: bun run build
-        working-directory: main-source
         env:
           GITHUB_PAGES: "true"
+          GITHUB_PAGES_BASE: "/connect-contracts-v.2/"
       - run: |
-          mkdir -p ../site
-          cp -R dist/client/. ../site/
-          cp dist/client/_shell.html ../site/index.html
-          cp dist/client/_shell.html ../site/404.html
-          touch ../site/.nojekyll
-        working-directory: main-source
-      - run: bun install --frozen-lockfile
-        working-directory: v2-source
-      - run: bun run build
-        working-directory: v2-source
-        env:
-          GITHUB_PAGES: "true"
-          GITHUB_PAGES_BASE: "/connect-contracts/v2/"
-      - run: |
-          mkdir -p ../site/v2
-          cp -R dist/client/. ../site/v2/
-          cp dist/client/_shell.html ../site/v2/index.html
-          cp dist/client/_shell.html ../site/v2/404.html
-        working-directory: v2-source
+          mkdir -p site
+          cp -R dist/client/. site/
+          cp dist/client/_shell.html site/index.html
+          cp dist/client/_shell.html site/404.html
+          touch site/.nojekyll
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
