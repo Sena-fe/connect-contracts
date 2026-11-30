@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Link } from '@tanstack/react-router';
-import { ArrowUpRight, Download, X, FileText } from 'lucide-react';
+import { ArrowUpRight, Download, FileText } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { useRequests } from '@/components/connect/RequestContext';
 import { PdfReader } from './PdfReader';
 import { newRepositoryState, fmtMoney, type RepositoryRow } from '@/data/contracts';
+import { SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 
-export function RepositoryPreview({ row, onClose }: { row: RepositoryRow; onClose: () => void }) {
+export function RepositoryPreview({ row }: { row: RepositoryRow }) {
   const context = useRequests();
   const record = context.repositoryRecords.find(r => r.id === row.id) ?? newRepositoryState(row);
   const revisions = record.files.flatMap(f => [...f.revisions].reverse().map(v => ({ ...v, key: `${f.id}:${v.version}` })));
@@ -32,11 +33,12 @@ export function RepositoryPreview({ row, onClose }: { row: RepositoryRow; onClos
     ['Payment terms', `${row.contract?.paymentTerms ?? row.draft?.paymentDays ?? 'Not set'} days`],
     ['Confidentiality', record.confidentiality], ['Tags', record.tags || 'None'], ['Notes', record.notes || 'None'],
   ];
-  return <aside aria-label="Contract preview" className="min-w-0 border bg-background lg:sticky lg:top-4 lg:self-start">
-    <div className="flex items-start justify-between gap-2 border-b p-3">
-      <div className="min-w-0"><p className="text-xs text-muted-foreground">{row.id} · {row.draft ? 'Contract draft' : 'Contract'}</p><h2 className="mt-1 break-words text-base font-semibold">{row.title}</h2></div>
-      <div className="flex shrink-0"><Button asChild variant="ghost" size="icon" title="Open full contract"><Link to="/repository/$id" params={{id: row.id}} aria-label="Open full contract"><ArrowUpRight className="size-4"/></Link></Button><Button variant="ghost" size="icon" aria-label="Close contract preview" title="Close preview" onClick={onClose}><X className="size-4"/></Button></div>
-    </div>
+  return <div aria-label="Contract preview" className="min-w-0">
+    <SheetHeader className="border-b p-5 pr-14 text-left">
+      <SheetDescription>{row.id} · {row.draft ? 'Contract draft' : 'Contract'}</SheetDescription>
+      <SheetTitle className="break-words text-base">{row.title}</SheetTitle>
+      <Button asChild variant="outline" size="sm" className="mt-2 w-fit"><Link to="/repository/$id" params={{id: row.id}}>Open full contract<ArrowUpRight className="size-4"/></Link></Button>
+    </SheetHeader>
     <Tabs defaultValue="details" className="gap-0">
       <TabsList className="m-3"><TabsTrigger value="details">Details</TabsTrigger><TabsTrigger value="document"><FileText className="size-4"/>Document</TabsTrigger></TabsList>
       <TabsContent value="details" className="max-h-[65vh] overflow-y-auto px-3 pb-3"><dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">{details.map(([label,value])=><div key={label} className="min-w-0 border-b pb-2"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 break-words">{value}</dd></div>)}</dl><Button asChild variant="link" className="mt-2 px-0"><Link to="/repository/$id" params={{id:row.id}}>All metadata & versions <ArrowUpRight className="size-4"/></Link></Button></TabsContent>
@@ -45,5 +47,5 @@ export function RepositoryPreview({ row, onClose }: { row: RepositoryRow; onClos
         {file?.mime === 'application/pdf' ? (pdfUrl ? <PdfReader key={pdfUrl} url={pdfUrl}/> : <p className="p-4 text-sm text-muted-foreground">Loading PDF…</p>) : file?.text ? <pre className="h-[65vh] min-h-80 overflow-y-auto whitespace-pre-wrap break-words p-4 font-sans text-sm leading-relaxed">{file.text}</pre> : <div className="p-4 text-sm text-muted-foreground"><p>No readable PDF is attached.</p><Button asChild variant="link" className="px-0"><Link to="/repository/$id" params={{id:row.id}}>Manage contract files <ArrowUpRight className="size-4"/></Link></Button></div>}
       </TabsContent>
     </Tabs>
-  </aside>;
+  </div>;
 }
